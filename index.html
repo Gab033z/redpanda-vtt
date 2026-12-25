@@ -19,6 +19,16 @@ button,input[type=text]{font:inherit;padding:8px 12px;border-radius:6px;border:0
 .pagina input,.pagina textarea,.pagina select{position:absolute;box-sizing:border-box;margin:0;border:0;border-radius:0;padding:0 2px;background:rgba(80,140,255,.12);color:#000;font-family:system-ui,sans-serif;resize:none}
 .pagina input[type=checkbox],.pagina input[type=radio]{accent-color:#111;cursor:pointer}
 .mirando .pagina input,.mirando .pagina textarea,.mirando .pagina select{pointer-events:none}
+nav{display:flex;gap:6px;padding:0 16px 8px}
+#escena{padding:0 16px}#fondo{display:block;max-width:100%;max-height:75vh;margin:auto}
+#escenas{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}#escenas img{height:60px;display:block}#escenas button{padding:4px}
+#chat{display:flex;flex-direction:column;height:65vh;padding:0 16px}
+#mensajes{flex:1;overflow-y:auto;background:#1d1d22;border-radius:6px;padding:8px;overflow-wrap:anywhere}
+#mensajes p{margin:4px 0}#enviar{display:flex;gap:6px;margin-top:6px}#texto{flex:1;min-width:0}
+@media(min-width:1000px){
+body.enmesa{padding-right:340px}
+.enmesa #chat{position:fixed;right:0;top:0;bottom:0;background:#2b2b31;width:340px;height:auto;box-sizing:border-box;padding:8px;display:flex!important}
+.enmesa #verChat{display:none}}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
@@ -49,13 +59,31 @@ button,input[type=text]{font:inherit;padding:8px 12px;border-radius:6px;border:0
   <button id="unirse">Entrar</button>
 </section>
 
+<nav id="pestanas" hidden><button id="verEscena">Escena</button><button id="verFicha">Ficha</button><button id="verChat">Chat</button></nav>
+
+<div id="escena" hidden>
+  <div id="controles" hidden>
+    <label>Subir fondo: <input id="imagen" type="file" accept="image/*"></label>
+    <div id="escenas"></div>
+  </div>
+  <img id="fondo" alt="Escena actual" hidden>
+  <p id="sinFondo">Todavía no hay ninguna escena.</p>
+</div>
+
+<div id="ficha" hidden>
 <div id="jugadores"></div>
 <main id="hojas"></main>
+</div>
+
+<div id="chat" hidden>
+  <div id="mensajes"></div>
+  <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
+</div>
 
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInAnonymously,signInWithPopup,GoogleAuthProvider,signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import {getFirestore,collection,doc,getDoc,getDocs,setDoc,updateDoc,query,where,onSnapshot,FieldPath,Bytes} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {getFirestore,collection,doc,getDoc,setDoc,addDoc,updateDoc,deleteDoc,serverTimestamp,query,where,orderBy,limitToLast,onSnapshot,FieldPath,Bytes} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import * as pdfjs from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
 
@@ -105,7 +133,7 @@ async function dibujar(datos,alCambiar){
       div.append(el);total++;
     }
   }
-  pintar();$('zoom').hidden=false;zoom(Math.min(1,(innerWidth-16)/ancho));
+  pintar();$('zoom').hidden=false;zoom(Math.min(1,(innerWidth-(innerWidth>=1000?356:16))/ancho));
   return total;
 }
 
@@ -113,6 +141,92 @@ async function leerPdf(partes){
   const trozos=await Promise.all([...Array(partes)].map((_,i)=>getDoc(doc(db,'worlds',sala,'pdf',String(i)))));
   const bytes=trozos.map(t=>t.data().data.toUint8Array());
   return new Uint8Array(await new Blob(bytes).arrayBuffer());
+}
+
+/* ---------- mesa: pestañas, dados, chat y escenas ---------- */
+function ver(cual){
+  for(const [id,boton] of [['escena','verEscena'],['ficha','verFicha'],['chat','verChat']]){
+    $(id).hidden=id!==cual;$(boton).className=id===cual?'activo':'';
+  }
+  $('zoom').style.display=cual==='ficha'?'':'none';
+}
+for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat']])$(b).onclick=()=>ver(c);
+
+const azar=caras=>{const max=Math.floor(2**32/caras)*caras,n=new Uint32Array(1);do crypto.getRandomValues(n);while(n[0]>=max);return n[0]%caras+1};
+function tirar(texto){
+  const f=texto.replace(/\s+/g,'').toLowerCase().replace(/^\/r/,'');
+  if(!/^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/.test(f)||!f.includes('d'))return null;
+  let total=0,cuantos=0;const partes=[];
+  for(const [,signo,t] of f.matchAll(/([+-]?)(\d*d\d+|\d+)/g)){
+    const s=signo==='-'?-1:1;let v,ver;
+    if(t.includes('d')){
+      const [n,caras]=t.split('d').map((x,i)=>x===''&&i===0?1:Number(x));
+      cuantos+=n;if(!n||caras<2||caras>1000||cuantos>100)return null;
+      const d=Array.from({length:n},()=>azar(caras));v=d.reduce((a,b)=>a+b,0);ver='['+d.join(', ')+']';
+    }else{v=Number(t);ver=t}
+    total+=s*v;partes.push((partes.length?(s<0?' - ':' + '):(s<0?'-':''))+ver);
+  }
+  return f+' → '+partes.join('')+' = '+total;
+}
+
+function mesa(uid,nombre){
+  const base=doc(db,'worlds',sala),esMaster=nombre===null;
+  if(esMaster)nombre='Máster';
+  document.body.classList.add('enmesa');$('pestanas').hidden=false;ver('ficha');
+  $('enviar').onsubmit=e=>{
+    e.preventDefault();const t=$('texto').value.trim();if(!t)return;
+    const tirada=tirar(t);$('texto').value='';
+    addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
+  };
+  onSnapshot(query(collection(db,'worlds',sala,'chat'),orderBy('t'),limitToLast(80)),s=>{
+    $('mensajes').replaceChildren(...s.docs.map(d=>{
+      const m=d.data(),p=document.createElement('p'),b=document.createElement('b');
+      b.textContent=(m.roll?'🎲 ':'')+m.name+': ';p.append(b,m.text);return p;
+    }));
+    $('mensajes').scrollTop=$('mensajes').scrollHeight;
+  },fallo);
+
+  let actual=null;
+  const imagenes=new Map();
+  const url=d=>URL.createObjectURL(new Blob([d.data.toUint8Array()],{type:'image/jpeg'}));
+  onSnapshot(base,async s=>{
+    const id=s.data().scene||'';if(id===actual)return;actual=id;
+    try{
+      if(id&&!imagenes.has(id)){const d=await getDoc(doc(db,'worlds',sala,'scenes',id));if(d.exists())imagenes.set(id,url(d.data()))}
+      if(id!==actual)return;
+      const src=imagenes.get(id);$('fondo').hidden=!src;$('sinFondo').hidden=!!src;if(src)$('fondo').src=src;
+    }catch(e){fallo(e)}
+  },fallo);
+  if(!esMaster)return;
+
+  $('controles').hidden=false;
+  const elegir=id=>updateDoc(base,{scene:id}).catch(fallo);
+  onSnapshot(collection(db,'worlds',sala,'scenes'),s=>{
+    const quitar=document.createElement('button');quitar.textContent='Sin fondo';quitar.onclick=()=>elegir('');
+    $('escenas').replaceChildren(quitar,...s.docs.map(d=>{
+      if(!imagenes.has(d.id))imagenes.set(d.id,url(d.data()));
+      const b=document.createElement('button'),i=document.createElement('img');
+      i.src=imagenes.get(d.id);i.alt=d.data().name;b.title=d.data().name;b.append(i);b.onclick=()=>elegir(d.id);return b;
+    }));
+  },fallo);
+  $('imagen').onchange=async e=>{
+    const archivo=e.target.files[0];if(!archivo)return;
+    try{
+      estado('Subiendo imagen…');
+      const img=await createImageBitmap(archivo),c=document.createElement('canvas');
+      let lado=1600,blob;
+      do{
+        const k=Math.min(1,lado/Math.max(img.width,img.height));
+        c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));
+        c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+        blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.8));lado*=.8;
+      }while(blob.size>700000);
+      const ref=doc(collection(db,'worlds',sala,'scenes'));
+      await setDoc(ref,{name:archivo.name,data:Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()))});
+      await elegir(ref.id);estado('Escena mostrada a la mesa.');
+    }catch(err){fallo(err)}
+    e.target.value='';
+  };
 }
 
 /* ---------- máster: mundos ---------- */
@@ -148,6 +262,7 @@ async function panel(mundo){
   $('invitar').hidden=false;document.body.classList.add('mirando');
   $('invitar').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>estado('Invitación copiada. Pegásela a tus jugadores.'),()=>prompt('Copiá este enlace:',location.href));
   estado('Cargando la ficha…');
+  mesa(auth.currentUser.uid,null);
   await dibujar(await leerPdf(mundo.parts),null);
   $('hojas').hidden=true;
   let jugadores=[],elegido=null;
@@ -179,6 +294,7 @@ async function jugar(mundo,uid){
     };
     addEventListener('pagehide',enviar);
     document.addEventListener('visibilitychange',enviar);
+    mesa(uid,datos.name);
     await dibujar(await leerPdf(mundo.parts),(k,v)=>{pendientes.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500)});
     estado(datos.name+': tu ficha se guarda sola.');
   };
