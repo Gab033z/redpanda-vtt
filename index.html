@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RedPanda VTT</title>
+<style>
+body{margin:0;background:#2b2b31;color:#fff;font-family:system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#8f2f16;padding:10px 16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+header a{color:#fff;font-weight:700;text-decoration:none}
+section{max-width:520px;margin:16px auto;padding:0 16px}
+[hidden]{display:none!important}
+button,input[type=text]{font:inherit;padding:8px 12px;border-radius:6px;border:0;cursor:pointer}
+.activo{background:#ffb26b}
+#estado{padding:8px 16px;color:#ffd9b8}
+#jugadores{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px}
+#lista button{display:block;width:100%;margin:6px 0;text-align:left}
+#hojas{overflow-x:auto}
+.pagina{position:relative;margin:12px auto;background:#fff;width:max-content}
+.pagina canvas{display:block}
+.pagina input,.pagina textarea,.pagina select{position:absolute;box-sizing:border-box;margin:0;border:0;border-radius:0;padding:0 2px;background:rgba(80,140,255,.12);color:#000;font-family:system-ui,sans-serif;resize:none}
+.pagina input[type=checkbox],.pagina input[type=radio]{accent-color:#111;cursor:pointer}
+.mirando .pagina input,.mirando .pagina textarea,.mirando .pagina select{pointer-events:none}
+nav{display:flex;gap:6px;padding:0 16px 8px}
+#escena{padding:0 16px}#fondo{display:block;max-width:100%;max-height:75vh;margin:auto}
+#escenas{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}#escenas img{height:60px;display:block}#escenas button{padding:4px}
+#chat{display:flex;flex-direction:column;height:65vh;padding:0 16px}
+#mensajes{flex:1;overflow-y:auto;background:#1d1d22;border-radius:6px;padding:8px;overflow-wrap:anywhere}
+#mensajes p{margin:4px 0}#enviar{display:flex;gap:6px;margin-top:6px}#texto{flex:1;min-width:0}
+#colores{display:flex;gap:6px;margin-bottom:6px}#colores button{width:28px;height:28px;padding:0;border:2px solid transparent}#colores .activo{border-color:#fff}
+@media(min-width:1000px){
+body.enmesa{padding-left:52vw}
+.enmesa #escena{display:flex!important;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:52vw;box-sizing:border-box;padding:12px;background:#111114;z-index:3}
+.enmesa #fondo{flex:1;min-height:0;width:100%;max-height:none;object-fit:contain}
+.enmesa #escenas{max-height:150px;overflow-y:auto}
+.enmesa #sinFondo{margin:auto}
+.enmesa #verEscena{display:none}
+.enmesa #chat{height:calc(100vh - 170px)}}
+</style></head><body>
+<header>
+<a href="./">🐾 RedPanda VTT</a>
+<span id="titulo"></span>
+<button id="invitar" hidden>Copiar invitación</button>
+<span id="zoom" hidden><button id="menos">−</button> <button id="mas">+</button></span>
+</header>
+<div id="estado">Cargando…</div>
+
+<section id="inicio" hidden>
+  <p>Si sos quien dirige, entrá con Google. Si sos jugador, abrí el enlace que te pasaron.</p>
+  <button id="google">Entrar como máster</button>
+</section>
+
+<section id="mundos" hidden>
+  <h2>Mis mundos</h2>
+  <div id="lista"></div>
+  <h3>Crear un mundo</h3>
+  <p><input id="nombreMundo" type="text" placeholder="Nombre del mundo" maxlength="60"></p>
+  <p>Ficha en blanco (PDF editable, hasta 5 MB):<br><input id="pdf" type="file" accept="application/pdf"></p>
+  <button id="crear">Crear mundo</button>
+  <p><button id="salir">Cerrar sesión</button></p>
+</section>
+
+<section id="entrar" hidden>
+  <h2>Unirte a la partida</h2>
+  <p><input id="nombre" type="text" placeholder="Tu nombre" maxlength="40"></p>
+  <button id="unirse">Entrar</button>
+</section>
+
+<nav id="pestanas" hidden><button id="verEscena">Escena</button><button id="verFicha">Ficha</button><button id="verChat">Chat</button></nav>
+
+<div id="escena" hidden>
+  <div id="controles" hidden>
+    <label>Subir fondo: <input id="imagen" type="file" accept="image/*"></label>
+    <div id="escenas"></div>
+  </div>
+  <img id="fondo" alt="Escena actual" hidden>
+  <p id="sinFondo">Todavía no hay ninguna escena.</p>
+</div>
+
+<div id="ficha" hidden>
+<div id="jugadores"></div>
+<p id="opciones" hidden><button id="recuperar">Copiar enlace de recuperación</button></p>
+<main id="hojas"></main>
+</div>
+
+<div id="chat" hidden>
+  <div id="colores" hidden></div>
+  <div id="mensajes"></div>
+  <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
+</div>
+
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import {getAuth,onAuthStateChanged,signInAnonymously,signInWithPopup,GoogleAuthProvider,signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,serverTimestamp,query,where,orderBy,limitToLast,onSnapshot,FieldPath,Bytes} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import * as pdfjs from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+
+const app=initializeApp({apiKey:"AIzaSyD7myOXRtu5gnpQM24w6xq8DBhowxMPsjc",authDomain:"mesa-79052.firebaseapp.com",projectId:"mesa-79052",storageBucket:"mesa-79052.firebasestorage.app",messagingSenderId:"398985819698",appId:"1:398985819698:web:35b0ed68c12e023aba6e2b"});
+const auth=getAuth(app),db=getFirestore(app);
+const $=id=>document.getElementById(id);
+const sala=new URLSearchParams(location.search).get('mundo');
+const estado=t=>$('estado').textContent=t;
+const fallo=e=>{console.error(e);estado('Algo falló: '+(e.code||e.message))};
+let valores={},escala=1;
+
+/* ---------- ficha ---------- */
+function pintar(){
+  document.querySelectorAll('[data-campo]').forEach(el=>{
+    const v=Object.hasOwn(valores,el.dataset.campo)?valores[el.dataset.campo]:JSON.parse(el.dataset.inicial);
+    if(el.type==='checkbox')el.checked=!!v&&v!=='Off';
+    else if(el.type==='radio')el.checked=v===el.value;
+    else if(el.value!==v)el.value=v;
+  });
+}
+function zoom(z){escala=Math.min(2,Math.max(.3,z));$('hojas').style.zoom=escala}
+$('mas').onclick=()=>zoom(escala*1.2);
+$('menos').onclick=()=>zoom(escala/1.2);
+
+async function dibujar(datos,alCambiar){
+  const pdf=await pdfjs.getDocument({data:datos}).promise;
+  $('hojas').replaceChildren();
+  let total=0,ancho=0;
+  for(let n=1;n<=pdf.numPages;n++){
+    const pagina=await pdf.getPage(n),vp=pagina.getViewport({scale:1.5});
+    const div=document.createElement('div');div.className='pagina';
+    const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;ancho=Math.max(ancho,vp.width);
+    div.append(c);$('hojas').append(div);
+    await pagina.render({canvasContext:c.getContext('2d'),viewport:vp,annotationMode:pdfjs.AnnotationMode.ENABLE_FORMS}).promise;
+    for(const a of await pagina.getAnnotations()){
+      if(a.subtype!=='Widget'||a.pushButton||!a.fieldName)continue;
+      const [x1,y1,x2,y2]=vp.convertToViewportRectangle(a.rect),alto=Math.abs(y2-y1);
+      let el,inicial=[].concat(a.fieldValue??'')[0]??'';
+      if(a.checkBox){el=document.createElement('input');el.type='checkbox';inicial=!!inicial&&inicial!=='Off'}
+      else if(a.radioButton){el=document.createElement('input');el.type='radio';el.name=a.fieldName;el.value=a.buttonValue}
+      else if(a.fieldType==='Ch'){el=document.createElement('select');for(const o of a.options)el.add(new Option(o.displayValue,o.exportValue))}
+      else{el=document.createElement(a.multiLine?'textarea':'input');el.style.fontSize=(a.multiLine?14:Math.min(18,alto*.7))+'px'}
+      el.style.textAlign=['left','center','right'][a.textAlignment||0];el.dataset.campo=a.fieldName;el.dataset.inicial=JSON.stringify(inicial);el.title=a.fieldName;
+      Object.assign(el.style,{left:Math.min(x1,x2)+'px',top:Math.min(y1,y2)+'px',width:Math.abs(x2-x1)+'px',height:alto+'px'});
+      if(alCambiar)el.oninput=()=>{const v=el.type==='checkbox'?el.checked:el.value;valores[a.fieldName]=v;pintar();alCambiar(a.fieldName,v)};
+      else{el.readOnly=true;el.tabIndex=-1}
+      div.append(el);total++;
+    }
+  }
+  pintar();$('zoom').hidden=false;zoom(Math.min(1,((innerWidth>=1000?innerWidth*.48-20:innerWidth)-16)/ancho));
+  return total;
+}
+
+async function leerPdf(partes){
+  const trozos=await Promise.all([...Array(partes)].map((_,i)=>getDoc(doc(db,'worlds',sala,'pdf',String(i)))));
+  const bytes=trozos.map(t=>t.data().data.toUint8Array());
+  return new Uint8Array(await new Blob(bytes).arrayBuffer());
+}
+
+/* ---------- mesa: pestañas, dados, chat y escenas ---------- */
+const ancha=matchMedia('(min-width:1000px)');
+const COLORES=['#ff8a80','#ffb74d','#fff176','#aed581','#4dd0e1','#90caf9','#b39ddb','#f48fb1'];
+let pestana='ficha';
+function ver(cual){
+  pestana=cual;if(cual==='chat')$('verChat').textContent='Chat';
+  for(const [id,boton] of [['escena','verEscena'],['ficha','verFicha'],['chat','verChat']]){
+    $(id).hidden=id!==cual;$(boton).className=id===cual?'activo':'';
+  }
+  $('zoom').style.display=cual==='ficha'?'':'none';
+  if(cual==='chat')$('mensajes').scrollTop=$('mensajes').scrollHeight;
+}
+for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat']])$(b).onclick=()=>ver(c);
+
+ancha.onchange=()=>{if(ancha.matches&&pestana==='escena')ver('ficha')};
+
+const azar=caras=>{const max=Math.floor(2**32/caras)*caras,n=new Uint32Array(1);do crypto.getRandomValues(n);while(n[0]>=max);return n[0]%caras+1};
+function tirar(texto){
+  const f=texto.replace(/\s+/g,'').toLowerCase().replace(/^\/r/,'');
+  if(!/^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/.test(f)||!f.includes('d'))return null;
+  let total=0,cuantos=0;const partes=[];
+  for(const [,signo,t] of f.matchAll(/([+-]?)(\d*d\d+|\d+)/g)){
+    const s=signo==='-'?-1:1;let v,ver;
+    if(t.includes('d')){
+      const [n,caras]=t.split('d').map((x,i)=>x===''&&i===0?1:Number(x));
+      cuantos+=n;if(!n||caras<2||caras>1000||cuantos>100)return null;
+      const d=Array.from({length:n},()=>azar(caras));v=d.reduce((a,b)=>a+b,0);ver='['+d.join(', ')+']';
+    }else{v=Number(t);ver=t}
+    total+=s*v;partes.push((partes.length?(s<0?' - ':' + '):(s<0?'-':''))+ver);
+  }
+  return f+' → '+partes.join('')+' = '+total;
+}
+
+function mesa(uid,nombre,color,ficha){
+  const base=doc(db,'worlds',sala),esMaster=nombre===null;
+  if(esMaster){nombre='Máster';color='#ffd54f'}
+  else{
+    color=color||COLORES[[...uid].reduce((a,c)=>a+c.charCodeAt(0),0)%COLORES.length];
+    const marcar=()=>[...$('colores').children].forEach(b=>b.className=b.value===color?'activo':'');
+    $('colores').replaceChildren(...COLORES.map(c=>{
+      const b=document.createElement('button');b.type='button';b.value=c;b.style.background=c;b.title='Elegir este color';
+      b.onclick=()=>{color=c;marcar();updateDoc(ficha,{color:c}).catch(fallo)};return b;
+    }));
+    marcar();$('colores').hidden=false;
+  }
+  document.body.classList.add('enmesa');$('pestanas').hidden=false;ver('ficha');
+  $('enviar').onsubmit=e=>{
+    e.preventDefault();const t=$('texto').value.trim();if(!t)return;
+    const tirada=tirar(t);$('texto').value='';
+    addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,color,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
+  };
+  let vistos=null;
+  onSnapshot(query(collection(db,'worlds',sala,'chat'),orderBy('t'),limitToLast(80)),s=>{
+    $('mensajes').replaceChildren(...s.docs.map(d=>{
+      const m=d.data(),p=document.createElement('p'),b=document.createElement('b');
+      b.textContent=(m.roll?'🎲 ':'')+m.name+': ';b.style.color=m.color||'';p.append(b,m.text);return p;
+    }));
+    $('mensajes').scrollTop=$('mensajes').scrollHeight;
+    const ultimo=s.docs.length?s.docs[s.docs.length-1].id:'';
+    if(vistos!==null&&ultimo!==vistos&&pestana!=='chat')$('verChat').textContent='Chat 🔴';
+    vistos=ultimo;
+  },fallo);
+
+  let actual=null;
+  const imagenes=new Map();
+  const url=d=>URL.createObjectURL(new Blob([d.data.toUint8Array()],{type:'image/jpeg'}));
+  onSnapshot(base,async s=>{
+    const id=s.data().scene||'';if(id===actual)return;actual=id;
+    try{
+      if(id&&!imagenes.has(id)){const d=await getDoc(doc(db,'worlds',sala,'scenes',id));if(d.exists())imagenes.set(id,url(d.data()))}
+      if(id!==actual)return;
+      const src=imagenes.get(id);$('fondo').hidden=!src;$('sinFondo').hidden=!!src;if(src)$('fondo').src=src;
+    }catch(e){fallo(e)}
+  },fallo);
+  if(!esMaster)return;
+
+  $('controles').hidden=false;
+  const elegir=id=>updateDoc(base,{scene:id}).catch(fallo);
+  onSnapshot(collection(db,'worlds',sala,'scenes'),s=>{
+    const quitar=document.createElement('button');quitar.textContent='Sin fondo';quitar.onclick=()=>elegir('');
+    $('escenas').replaceChildren(quitar,...s.docs.map(d=>{
+      if(!imagenes.has(d.id))imagenes.set(d.id,url(d.data()));
+      const b=document.createElement('button'),i=document.createElement('img');
+      i.src=imagenes.get(d.id);i.alt=d.data().name;b.title=d.data().name;b.append(i);b.onclick=()=>elegir(d.id);return b;
+    }));
+  },fallo);
+  $('imagen').onchange=async e=>{
+    const archivo=e.target.files[0];if(!archivo)return;
+    try{
+      estado('Subiendo imagen…');
+      const img=await createImageBitmap(archivo),c=document.createElement('canvas');
+      let lado=1600,blob;
+      do{
+        const k=Math.min(1,lado/Math.max(img.width,img.height));
+        c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));
+        c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+        blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.8));lado*=.8;
+      }while(blob.size>700000);
+      const ref=doc(collection(db,'worlds',sala,'scenes'));
+      await setDoc(ref,{name:archivo.name,data:Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()))});
+      await elegir(ref.id);estado('Escena mostrada a la mesa.');
+    }catch(err){fallo(err)}
+    e.target.value='';
+  };
+}
+
+/* ---------- máster: mundos ---------- */
+function misMundos(uid){
+  $('mundos').hidden=false;estado('');
+  onSnapshot(query(collection(db,'worlds'),where('owner','==',uid)),s=>{
+    $('lista').replaceChildren(...s.docs.map(d=>{
+      const b=document.createElement('button');b.textContent=d.data().name;
+      b.onclick=()=>location.search='?mundo='+d.id;return b;
+    }));
+    if(s.empty)$('lista').textContent='Todavía no tenés mundos.';
+  },fallo);
+}
+$('crear').onclick=async()=>{
+  const name=$('nombreMundo').value.trim(),archivo=$('pdf').files[0];
+  if(!name||!archivo)return estado('Poné un nombre y elegí el PDF.');
+  if(archivo.size>5e6)return estado('Ese PDF pasa de 5 MB.');
+  $('crear').disabled=true;
+  try{
+    estado('Subiendo la ficha…');
+    const datos=new Uint8Array(await archivo.arrayBuffer());
+    await (await pdfjs.getDocument({data:datos.slice()}).promise).getPage(1);
+    const ref=doc(collection(db,'worlds')),TROZO=700000,partes=Math.ceil(datos.length/TROZO);
+    await setDoc(ref,{owner:auth.currentUser.uid,name,parts:0});
+    for(let i=0;i<partes;i++)await setDoc(doc(ref,'pdf',String(i)),{data:Bytes.fromUint8Array(datos.slice(i*TROZO,(i+1)*TROZO))});
+    await updateDoc(ref,{parts:partes});
+    location.search='?mundo='+ref.id;
+  }catch(e){fallo(e);$('crear').disabled=false}
+};
+
+/* ---------- máster: panel ---------- */
+async function panel(mundo){
+  $('invitar').hidden=false;document.body.classList.add('mirando');
+  $('invitar').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>estado('Invitación copiada. Pegásela a tus jugadores.'),()=>prompt('Copiá este enlace:',location.href));
+  estado('Cargando la ficha…');
+  mesa(auth.currentUser.uid,null);
+  await dibujar(await leerPdf(mundo.parts),null);
+  $('hojas').hidden=true;
+  let jugadores=[],elegido=null;
+  const mostrar=()=>{
+    $('jugadores').replaceChildren(...jugadores.map(j=>{
+      const b=document.createElement('button');b.textContent=j.name;b.style.borderLeft='8px solid '+(j.color||'transparent');if(j.id===elegido)b.className='activo';
+      b.onclick=()=>{elegido=j.id;mostrar()};return b;
+    }));
+    const j=jugadores.find(j=>j.id===elegido);
+    $('opciones').hidden=!j;
+    $('hojas').hidden=!j;
+    if(j){valores=j.values||{};pintar();estado('Viendo la ficha de '+j.name+' (en vivo).')}
+    else estado(jugadores.length?'Tocá un nombre para ver su ficha.':'Esperando jugadores. Usá «Copiar invitación».');
+  };
+  $('recuperar').onclick=()=>{
+    const j=jugadores.find(j=>j.id===elegido),codigo=crypto.randomUUID();
+    const enlace=location.origin+location.pathname+'?'+new URLSearchParams({mundo:sala,ficha:j.id,codigo});
+    const aMano=()=>prompt('Copiá este enlace:',enlace);
+    navigator.clipboard.writeText(enlace).then(()=>estado('Enlace de '+j.name+' copiado. Sirve una sola vez.'),aMano);
+    updateDoc(doc(db,'worlds',sala,'players',j.id),{code:codigo}).catch(fallo);
+  };
+  onSnapshot(collection(db,'worlds',sala,'players'),s=>{jugadores=s.docs.map(d=>({id:d.id,...d.data()}));mostrar()},fallo);
+}
+
+/* ---------- jugador ---------- */
+async function jugar(mundo,uid){
+  const fichas=collection(db,'worlds',sala,'players');
+  const params=new URLSearchParams(location.search),ficha=params.get('ficha'),codigo=params.get('codigo');
+  let ref=null;
+  if(ficha&&codigo){
+    const destino=doc(db,'worlds',sala,'players',ficha);
+    try{await updateDoc(destino,{holder:uid,code:'',claim:codigo});ref=destino}
+    catch(e){if(e.code!=='permission-denied')throw e}
+    if(!ref){
+      const mias=await getDocs(query(fichas,where('holder','==',uid)));
+      if(!mias.docs.some(d=>d.id===ficha))return estado('Ese enlace ya se usó o venció. Pedile otro a tu máster.');
+      ref=destino;
+    }
+    history.replaceState(null,'','?mundo='+sala);
+  }else{
+    const mias=await getDocs(query(fichas,where('holder','==',uid)));
+    ref=doc(db,'worlds',sala,'players',mias.empty?uid:mias.docs[0].id);
+  }
+  const abrir=async datos=>{
+    $('entrar').hidden=true;valores=datos.values||{};estado('Cargando tu ficha…');
+    let pendientes=new Map(),reloj;
+    const enviar=()=>{
+      clearTimeout(reloj);if(!pendientes.size)return;
+      const lote=pendientes;pendientes=new Map();
+      const args=[...lote].flatMap(([k,v])=>[new FieldPath('values',k),v]);
+      estado('Guardando…');
+      updateDoc(ref,...args).then(()=>{if(!pendientes.size)estado(datos.name+': todo guardado.')},fallo);
+    };
+    addEventListener('pagehide',enviar);
+    document.addEventListener('visibilitychange',enviar);
+    mesa(uid,datos.name,datos.color,ref);
+    await dibujar(await leerPdf(mundo.parts),(k,v)=>{pendientes.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500)});
+    estado(datos.name+': tu ficha se guarda sola.');
+  };
+  let previo;
+  try{previo=await getDoc(ref)}
+  catch(e){if(e.code==='permission-denied')return estado('Tu ficha se pasó a otro dispositivo. Pedile un enlace a tu máster.');throw e}
+  if(previo.exists())return abrir(previo.data());
+  $('entrar').hidden=false;estado('');
+  $('unirse').onclick=async()=>{
+    const name=$('nombre').value.trim();if(!name)return estado('Escribí tu nombre.');
+    $('unirse').disabled=true;
+    try{await setDoc(ref,{name,values:{}});await abrir({name,values:{}})}catch(e){fallo(e);$('unirse').disabled=false}
+  };
+}
+
+/* ---------- arranque ---------- */
+$('google').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).then(()=>location.reload(),fallo);
+$('salir').onclick=()=>signOut(auth).then(()=>location.reload(),fallo);
+const quitar=onAuthStateChanged(auth,async user=>{
+  quitar();
+  try{
+    if(!sala){
+      if(user&&!user.isAnonymous)misMundos(user.uid);else{$('inicio').hidden=false;estado('')}
+      return;
+    }
+    if(!user)user=(await signInAnonymously(auth)).user;
+    const snap=await getDoc(doc(db,'worlds',sala));
+    if(!snap.exists()||!snap.data().parts)return estado('Ese mundo no existe o no terminó de crearse.');
+    const mundo=snap.data();$('titulo').textContent=mundo.name;
+    await (mundo.owner===user.uid?panel(mundo):jugar(mundo,user.uid));
+  }catch(e){fallo(e)}
+});
+</script></body></html>
