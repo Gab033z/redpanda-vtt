@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mesa de fichas</title>
+<style>
+body{margin:0;background:#2b2b31;color:#fff;font-family:system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#17171b;padding:10px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.pagina{position:relative;margin:16px auto;background:#fff;width:max-content}
+.pagina canvas{display:block}
+.pagina input,.pagina textarea,.pagina select{position:absolute;box-sizing:border-box;margin:0;border:0;padding:0 2px;background:rgba(80,140,255,.12);color:#000;font-family:system-ui,sans-serif;resize:none}
+.pagina input[type=checkbox],.pagina input[type=radio]{accent-color:#111;cursor:pointer}
+</style></head><body>
+<header>
+<label>Abrir ficha PDF <input id="pdf" type="file" accept="application/pdf"></label>
+<button id="guardar">Descargar mis datos</button>
+<label>Cargar datos <input id="datos" type="file" accept=".json"></label>
+<span id="estado">Elegí un PDF editable para empezar.</span>
+</header>
+<main id="hojas"></main>
+<script type="module">
+import * as pdfjs from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+const $=id=>document.getElementById(id);
+let valores={},clave='',turno=0;
+
+function guardarLocal(){try{localStorage.setItem(clave,JSON.stringify(valores))}catch{$('estado').textContent='No se pudo autoguardar: descargá tus datos.'}}
+function pintar(){
+  document.querySelectorAll('[data-campo]').forEach(el=>{
+    const v=valores[el.dataset.campo]; if(v===undefined)return;
+    if(el.type==='checkbox')el.checked=v!==false;
+    else if(el.type==='radio')el.checked=v===el.value;
+    else el.value=v;
+  });
+}
+$('pdf').onchange=async e=>{
+  const archivo=e.target.files[0]; if(!archivo)return;
+  const mio=++turno;
+  try{
+    const doc=await pdfjs.getDocument({data:await archivo.arrayBuffer()}).promise;
+    if(mio!==turno)return;
+    clave='ficha:'+archivo.name; valores={}; $('hojas').replaceChildren();
+    try{valores=JSON.parse(localStorage.getItem(clave))||{}}catch{}
+    let total=0;
+    for(let n=1;n<=doc.numPages;n++){
+      const pagina=await doc.getPage(n);
+      const vp=pagina.getViewport({scale:1.5});
+      const div=document.createElement('div');div.className='pagina';
+      const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
+      div.append(c);$('hojas').append(div);
+      await pagina.render({canvasContext:c.getContext('2d'),viewport:vp,annotationMode:pdfjs.AnnotationMode.ENABLE_FORMS}).promise;
+      for(const a of await pagina.getAnnotations()){
+        if(a.subtype!=='Widget'||a.pushButton)continue;
+        const [x1,y1,x2,y2]=vp.convertToViewportRectangle(a.rect);
+        const alto=Math.abs(y2-y1);
+        let el,inicial=a.fieldValue??'';
+        if(a.checkBox){el=document.createElement('input');el.type='checkbox';el.checked=!!a.fieldValue&&a.fieldValue!=='Off'}
+        else if(a.radioButton){el=document.createElement('input');el.type='radio';el.name=a.fieldName;el.value=a.buttonValue;el.checked=a.fieldValue===a.buttonValue}
+        else if(a.fieldType==='Ch'){el=document.createElement('select');for(const o of a.options)el.add(new Option(o.displayValue,o.exportValue));el.value=[].concat(inicial)[0]}
+        else{el=document.createElement(a.multiLine?'textarea':'input');el.value=inicial;el.style.fontSize=(a.multiLine?14:Math.min(18,alto*.7))+'px'}
+        el.dataset.campo=a.fieldName;el.title=a.fieldName;
+        Object.assign(el.style,{left:Math.min(x1,x2)+'px',top:Math.min(y1,y2)+'px',width:Math.abs(x2-x1)+'px',height:alto+'px'});
+        el.oninput=()=>{valores[a.fieldName]=el.type==='checkbox'?el.checked:el.value;guardarLocal()};
+        div.append(el);total++;
+      }
+    }
+    pintar();
+    $('estado').textContent=total?total+' casillas listas. Se guarda solo en este navegador.':'Este PDF no tiene casillas editables.';
+  }catch(err){$('estado').textContent='No pude abrir ese PDF.';console.error(err)}
+};
+$('guardar').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(valores,null,1)],{type:'application/json'}));
+  a.download='mis-datos.json';a.click();
+};
+$('datos').onchange=async e=>{
+  if(!clave){$('estado').textContent='Primero abrí el PDF.';e.target.value='';return}
+  try{valores=JSON.parse(await e.target.files[0].text());pintar();guardarLocal();$('estado').textContent='Datos cargados.'}
+  catch{$('estado').textContent='Ese archivo no es válido.'}
+  e.target.value='';
+};
+</script></body></html>
