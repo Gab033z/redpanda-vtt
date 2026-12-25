@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>RedPanda VTT</title>
 <style>
 body{margin:0;background:#2b2b31;color:#fff;font-family:system-ui,sans-serif}
@@ -36,10 +36,18 @@ body.enmesa{padding-left:calc(100vw - var(--panel,48vw))}
 .enmesa #escenas{max-height:150px;overflow-y:auto}
 .enmesa #sinFondo{margin:auto}
 .enmesa #verEscena{display:none}
-.enmesa #chat{height:calc(100vh - 170px)}}
+}
+body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-sizing:border-box;overflow:hidden}
+.enmesa>header,.enmesa>#estado,.enmesa>nav{flex:none}
+.enmesa>#ficha,.enmesa>#escena,.enmesa>#chat{flex:1;min-height:0}
+.enmesa>#ficha,.enmesa>#escena{overflow:auto}
+.enmesa>#chat{height:auto;box-sizing:border-box;padding-bottom:10px}
+.enmesa #mensajes{min-height:0}
+.enmesa #limpiar{margin:6px 0 0}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
+<small>v0.6</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -221,16 +229,17 @@ function mesa(uid,nombre,color,ficha){
   document.body.classList.add('enmesa');$('pestanas').hidden=false;ver('ficha');
   $('enviar').onsubmit=e=>{
     e.preventDefault();const t=$('texto').value.trim();if(!t)return;
-    const tirada=tirar(t);$('texto').value='';
+    const tirada=tirar(t);$('texto').value='';$('mensajes').scrollTop=$('mensajes').scrollHeight;
     addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,color,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
   };
   let vistos=null;
   onSnapshot(query(collection(db,'worlds',sala,'chat'),orderBy('t'),limitToLast(80)),s=>{
+    const caja=$('mensajes'),abajo=caja.scrollHeight-caja.scrollTop-caja.clientHeight<40,antes=caja.scrollTop;
     $('mensajes').replaceChildren(...s.docs.map(d=>{
       const m=d.data(),p=document.createElement('p'),b=document.createElement('b');
       b.textContent=(m.roll?'🎲 ':'')+m.name+': ';b.style.color=m.color||'';p.append(b,m.text);return p;
     }));
-    $('mensajes').scrollTop=$('mensajes').scrollHeight;
+    caja.scrollTop=abajo?caja.scrollHeight:antes;
     const ultimo=s.docs.length?s.docs[s.docs.length-1].id:'';
     if(vistos!==null&&ultimo!==vistos&&pestana!=='chat')$('verChat').textContent='Chat 🔴';
     vistos=ultimo;
