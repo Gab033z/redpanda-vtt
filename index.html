@@ -25,10 +25,15 @@ nav{display:flex;gap:6px;padding:0 16px 8px}
 #chat{display:flex;flex-direction:column;height:65vh;padding:0 16px}
 #mensajes{flex:1;overflow-y:auto;background:#1d1d22;border-radius:6px;padding:8px;overflow-wrap:anywhere}
 #mensajes p{margin:4px 0}#enviar{display:flex;gap:6px;margin-top:6px}#texto{flex:1;min-width:0}
+#colores{display:flex;gap:6px;margin-bottom:6px}#colores button{width:28px;height:28px;padding:0;border:2px solid transparent}#colores .activo{border-color:#fff}
 @media(min-width:1000px){
-body.enmesa{padding-right:340px}
-.enmesa #chat{position:fixed;right:0;top:0;bottom:0;background:#2b2b31;width:340px;height:auto;box-sizing:border-box;padding:8px;display:flex!important}
-.enmesa #verChat{display:none}}
+body.enmesa{padding-left:52vw}
+.enmesa #escena{display:flex!important;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:52vw;box-sizing:border-box;padding:12px;background:#111114;z-index:3}
+.enmesa #fondo{flex:1;min-height:0;width:100%;max-height:none;object-fit:contain}
+.enmesa #escenas{max-height:150px;overflow-y:auto}
+.enmesa #sinFondo{margin:auto}
+.enmesa #verEscena{display:none}
+.enmesa #chat{height:calc(100vh - 170px)}}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
@@ -77,6 +82,7 @@ body.enmesa{padding-right:340px}
 </div>
 
 <div id="chat" hidden>
+  <div id="colores" hidden></div>
   <div id="mensajes"></div>
   <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
 </div>
@@ -134,7 +140,7 @@ async function dibujar(datos,alCambiar){
       div.append(el);total++;
     }
   }
-  pintar();$('zoom').hidden=false;zoom(Math.min(1,(innerWidth-(innerWidth>=1000?356:16))/ancho));
+  pintar();$('zoom').hidden=false;zoom(Math.min(1,((innerWidth>=1000?innerWidth*.48-20:innerWidth)-16)/ancho));
   return total;
 }
 
@@ -145,13 +151,20 @@ async function leerPdf(partes){
 }
 
 /* ---------- mesa: pestañas, dados, chat y escenas ---------- */
+const ancha=matchMedia('(min-width:1000px)');
+const COLORES=['#ff8a80','#ffb74d','#fff176','#aed581','#4dd0e1','#90caf9','#b39ddb','#f48fb1'];
+let pestana='ficha';
 function ver(cual){
+  pestana=cual;if(cual==='chat')$('verChat').textContent='Chat';
   for(const [id,boton] of [['escena','verEscena'],['ficha','verFicha'],['chat','verChat']]){
     $(id).hidden=id!==cual;$(boton).className=id===cual?'activo':'';
   }
   $('zoom').style.display=cual==='ficha'?'':'none';
+  if(cual==='chat')$('mensajes').scrollTop=$('mensajes').scrollHeight;
 }
 for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat']])$(b).onclick=()=>ver(c);
+
+ancha.onchange=()=>{if(ancha.matches&&pestana==='escena')ver('ficha')};
 
 const azar=caras=>{const max=Math.floor(2**32/caras)*caras,n=new Uint32Array(1);do crypto.getRandomValues(n);while(n[0]>=max);return n[0]%caras+1};
 function tirar(texto){
@@ -170,21 +183,34 @@ function tirar(texto){
   return f+' → '+partes.join('')+' = '+total;
 }
 
-function mesa(uid,nombre){
+function mesa(uid,nombre,color,ficha){
   const base=doc(db,'worlds',sala),esMaster=nombre===null;
-  if(esMaster)nombre='Máster';
+  if(esMaster){nombre='Máster';color='#ffd54f'}
+  else{
+    color=color||COLORES[[...uid].reduce((a,c)=>a+c.charCodeAt(0),0)%COLORES.length];
+    const marcar=()=>[...$('colores').children].forEach(b=>b.className=b.value===color?'activo':'');
+    $('colores').replaceChildren(...COLORES.map(c=>{
+      const b=document.createElement('button');b.type='button';b.value=c;b.style.background=c;b.title='Elegir este color';
+      b.onclick=()=>{color=c;marcar();updateDoc(ficha,{color:c}).catch(fallo)};return b;
+    }));
+    marcar();$('colores').hidden=false;
+  }
   document.body.classList.add('enmesa');$('pestanas').hidden=false;ver('ficha');
   $('enviar').onsubmit=e=>{
     e.preventDefault();const t=$('texto').value.trim();if(!t)return;
     const tirada=tirar(t);$('texto').value='';
-    addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
+    addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,color,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
   };
+  let vistos=null;
   onSnapshot(query(collection(db,'worlds',sala,'chat'),orderBy('t'),limitToLast(80)),s=>{
     $('mensajes').replaceChildren(...s.docs.map(d=>{
       const m=d.data(),p=document.createElement('p'),b=document.createElement('b');
-      b.textContent=(m.roll?'🎲 ':'')+m.name+': ';p.append(b,m.text);return p;
+      b.textContent=(m.roll?'🎲 ':'')+m.name+': ';b.style.color=m.color||'';p.append(b,m.text);return p;
     }));
     $('mensajes').scrollTop=$('mensajes').scrollHeight;
+    const ultimo=s.docs.length?s.docs[s.docs.length-1].id:'';
+    if(vistos!==null&&ultimo!==vistos&&pestana!=='chat')$('verChat').textContent='Chat 🔴';
+    vistos=ultimo;
   },fallo);
 
   let actual=null;
@@ -269,7 +295,7 @@ async function panel(mundo){
   let jugadores=[],elegido=null;
   const mostrar=()=>{
     $('jugadores').replaceChildren(...jugadores.map(j=>{
-      const b=document.createElement('button');b.textContent=j.name;if(j.id===elegido)b.className='activo';
+      const b=document.createElement('button');b.textContent=j.name;b.style.borderLeft='8px solid '+(j.color||'transparent');if(j.id===elegido)b.className='activo';
       b.onclick=()=>{elegido=j.id;mostrar()};return b;
     }));
     const j=jugadores.find(j=>j.id===elegido);
@@ -319,7 +345,7 @@ async function jugar(mundo,uid){
     };
     addEventListener('pagehide',enviar);
     document.addEventListener('visibilitychange',enviar);
-    mesa(uid,datos.name);
+    mesa(uid,datos.name,datos.color,ref);
     await dibujar(await leerPdf(mundo.parts),(k,v)=>{pendientes.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500)});
     estado(datos.name+': tu ficha se guarda sola.');
   };
