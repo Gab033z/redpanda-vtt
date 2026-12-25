@@ -72,6 +72,7 @@ body.enmesa{padding-right:340px}
 
 <div id="ficha" hidden>
 <div id="jugadores"></div>
+<p id="opciones" hidden><button id="recuperar">Copiar enlace de recuperación</button></p>
 <main id="hojas"></main>
 </div>
 
@@ -83,7 +84,7 @@ body.enmesa{padding-right:340px}
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInAnonymously,signInWithPopup,GoogleAuthProvider,signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import {getFirestore,collection,doc,getDoc,setDoc,addDoc,updateDoc,deleteDoc,serverTimestamp,query,where,orderBy,limitToLast,onSnapshot,FieldPath,Bytes} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,serverTimestamp,query,where,orderBy,limitToLast,onSnapshot,FieldPath,Bytes} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import * as pdfjs from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
 
@@ -272,16 +273,40 @@ async function panel(mundo){
       b.onclick=()=>{elegido=j.id;mostrar()};return b;
     }));
     const j=jugadores.find(j=>j.id===elegido);
+    $('opciones').hidden=!j;
     $('hojas').hidden=!j;
     if(j){valores=j.values||{};pintar();estado('Viendo la ficha de '+j.name+' (en vivo).')}
     else estado(jugadores.length?'Tocá un nombre para ver su ficha.':'Esperando jugadores. Usá «Copiar invitación».');
+  };
+  $('recuperar').onclick=()=>{
+    const j=jugadores.find(j=>j.id===elegido),codigo=crypto.randomUUID();
+    const enlace=location.origin+location.pathname+'?'+new URLSearchParams({mundo:sala,ficha:j.id,codigo});
+    const aMano=()=>prompt('Copiá este enlace:',enlace);
+    navigator.clipboard.writeText(enlace).then(()=>estado('Enlace de '+j.name+' copiado. Sirve una sola vez.'),aMano);
+    updateDoc(doc(db,'worlds',sala,'players',j.id),{code:codigo}).catch(fallo);
   };
   onSnapshot(collection(db,'worlds',sala,'players'),s=>{jugadores=s.docs.map(d=>({id:d.id,...d.data()}));mostrar()},fallo);
 }
 
 /* ---------- jugador ---------- */
 async function jugar(mundo,uid){
-  const ref=doc(db,'worlds',sala,'players',uid);
+  const fichas=collection(db,'worlds',sala,'players');
+  const params=new URLSearchParams(location.search),ficha=params.get('ficha'),codigo=params.get('codigo');
+  let ref=null;
+  if(ficha&&codigo){
+    const destino=doc(db,'worlds',sala,'players',ficha);
+    try{await updateDoc(destino,{holder:uid,code:'',claim:codigo});ref=destino}
+    catch(e){if(e.code!=='permission-denied')throw e}
+    if(!ref){
+      const mias=await getDocs(query(fichas,where('holder','==',uid)));
+      if(!mias.docs.some(d=>d.id===ficha))return estado('Ese enlace ya se usó o venció. Pedile otro a tu máster.');
+      ref=destino;
+    }
+    history.replaceState(null,'','?mundo='+sala);
+  }else{
+    const mias=await getDocs(query(fichas,where('holder','==',uid)));
+    ref=doc(db,'worlds',sala,'players',mias.empty?uid:mias.docs[0].id);
+  }
   const abrir=async datos=>{
     $('entrar').hidden=true;valores=datos.values||{};estado('Cargando tu ficha…');
     let pendientes=new Map(),reloj;
@@ -298,7 +323,9 @@ async function jugar(mundo,uid){
     await dibujar(await leerPdf(mundo.parts),(k,v)=>{pendientes.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500)});
     estado(datos.name+': tu ficha se guarda sola.');
   };
-  const previo=await getDoc(ref);
+  let previo;
+  try{previo=await getDoc(ref)}
+  catch(e){if(e.code==='permission-denied')return estado('Tu ficha se pasó a otro dispositivo. Pedile un enlace a tu máster.');throw e}
   if(previo.exists())return abrir(previo.data());
   $('entrar').hidden=false;estado('');
   $('unirse').onclick=async()=>{
