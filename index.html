@@ -4,79 +4,209 @@
 <title>RedPanda VTT</title>
 <style>
 body{margin:0;background:#2b2b31;color:#fff;font-family:system-ui,sans-serif}
-header{position:sticky;top:0;z-index:2;background:#17171b;padding:10px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-.pagina{position:relative;margin:16px auto;background:#fff;width:max-content}
+header{position:sticky;top:0;z-index:2;background:#8f2f16;padding:10px 16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+header a{color:#fff;font-weight:700;text-decoration:none}
+section{max-width:520px;margin:16px auto;padding:0 16px}
+[hidden]{display:none!important}
+button,input[type=text]{font:inherit;padding:8px 12px;border-radius:6px;border:0;cursor:pointer}
+.activo{background:#ffb26b}
+#estado{padding:8px 16px;color:#ffd9b8}
+#jugadores{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px}
+#lista button{display:block;width:100%;margin:6px 0;text-align:left}
+#hojas{overflow-x:auto}
+.pagina{position:relative;margin:12px auto;background:#fff;width:max-content}
 .pagina canvas{display:block}
-.pagina input,.pagina textarea,.pagina select{position:absolute;box-sizing:border-box;margin:0;border:0;padding:0 2px;background:rgba(80,140,255,.12);color:#000;font-family:system-ui,sans-serif;resize:none}
+.pagina input,.pagina textarea,.pagina select{position:absolute;box-sizing:border-box;margin:0;border:0;border-radius:0;padding:0 2px;background:rgba(80,140,255,.12);color:#000;font-family:system-ui,sans-serif;resize:none}
 .pagina input[type=checkbox],.pagina input[type=radio]{accent-color:#111;cursor:pointer}
+.mirando .pagina input,.mirando .pagina textarea,.mirando .pagina select{pointer-events:none}
 </style></head><body>
 <header>
-<strong>RedPanda VTT</strong>
-<label>Abrir ficha PDF <input id="pdf" type="file" accept="application/pdf"></label>
-<button id="guardar">Descargar mis datos</button>
-<label>Cargar datos <input id="datos" type="file" accept=".json"></label>
-<span id="estado">Elegí un PDF editable para empezar.</span>
+<a href="./">🐾 RedPanda VTT</a>
+<span id="titulo"></span>
+<button id="invitar" hidden>Copiar invitación</button>
+<span id="zoom" hidden><button id="menos">−</button> <button id="mas">+</button></span>
 </header>
+<div id="estado">Cargando…</div>
+
+<section id="inicio" hidden>
+  <p>Si sos quien dirige, entrá con Google. Si sos jugador, abrí el enlace que te pasaron.</p>
+  <button id="google">Entrar como máster</button>
+</section>
+
+<section id="mundos" hidden>
+  <h2>Mis mundos</h2>
+  <div id="lista"></div>
+  <h3>Crear un mundo</h3>
+  <p><input id="nombreMundo" type="text" placeholder="Nombre del mundo" maxlength="60"></p>
+  <p>Ficha en blanco (PDF editable, hasta 5 MB):<br><input id="pdf" type="file" accept="application/pdf"></p>
+  <button id="crear">Crear mundo</button>
+  <p><button id="salir">Cerrar sesión</button></p>
+</section>
+
+<section id="entrar" hidden>
+  <h2>Unirte a la partida</h2>
+  <p><input id="nombre" type="text" placeholder="Tu nombre" maxlength="40"></p>
+  <button id="unirse">Entrar</button>
+</section>
+
+<div id="jugadores"></div>
 <main id="hojas"></main>
+
 <script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import {getAuth,onAuthStateChanged,signInAnonymously,signInWithPopup,GoogleAuthProvider,signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,updateDoc,query,where,onSnapshot,FieldPath,Bytes} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import * as pdfjs from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
-const $=id=>document.getElementById(id);
-let valores={},clave='',turno=0;
 
-function guardarLocal(){try{localStorage.setItem(clave,JSON.stringify(valores))}catch{$('estado').textContent='No se pudo autoguardar: descargá tus datos.'}}
+const app=initializeApp({apiKey:"AIzaSyD7myOXRtu5gnpQM24w6xq8DBhowxMPsjc",authDomain:"mesa-79052.firebaseapp.com",projectId:"mesa-79052",storageBucket:"mesa-79052.firebasestorage.app",messagingSenderId:"398985819698",appId:"1:398985819698:web:35b0ed68c12e023aba6e2b"});
+const auth=getAuth(app),db=getFirestore(app);
+const $=id=>document.getElementById(id);
+const sala=new URLSearchParams(location.search).get('mundo');
+const estado=t=>$('estado').textContent=t;
+const fallo=e=>{console.error(e);estado('Algo falló: '+(e.code||e.message))};
+let valores={},escala=1;
+
+/* ---------- ficha ---------- */
 function pintar(){
   document.querySelectorAll('[data-campo]').forEach(el=>{
-    const v=valores[el.dataset.campo]; if(v===undefined)return;
-    if(el.type==='checkbox')el.checked=v!==false;
+    const v=Object.hasOwn(valores,el.dataset.campo)?valores[el.dataset.campo]:JSON.parse(el.dataset.inicial);
+    if(el.type==='checkbox')el.checked=!!v&&v!=='Off';
     else if(el.type==='radio')el.checked=v===el.value;
-    else el.value=v;
+    else if(el.value!==v)el.value=v;
   });
 }
-$('pdf').onchange=async e=>{
-  const archivo=e.target.files[0]; if(!archivo)return;
-  const mio=++turno;
-  try{
-    const doc=await pdfjs.getDocument({data:await archivo.arrayBuffer()}).promise;
-    if(mio!==turno)return;
-    clave='ficha:'+archivo.name; valores={}; $('hojas').replaceChildren();
-    try{valores=JSON.parse(localStorage.getItem(clave))||{}}catch{}
-    let total=0;
-    for(let n=1;n<=doc.numPages;n++){
-      const pagina=await doc.getPage(n);
-      const vp=pagina.getViewport({scale:1.5});
-      const div=document.createElement('div');div.className='pagina';
-      const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
-      div.append(c);$('hojas').append(div);
-      await pagina.render({canvasContext:c.getContext('2d'),viewport:vp,annotationMode:pdfjs.AnnotationMode.ENABLE_FORMS}).promise;
-      for(const a of await pagina.getAnnotations()){
-        if(a.subtype!=='Widget'||a.pushButton)continue;
-        const [x1,y1,x2,y2]=vp.convertToViewportRectangle(a.rect);
-        const alto=Math.abs(y2-y1);
-        let el,inicial=a.fieldValue??'';
-        if(a.checkBox){el=document.createElement('input');el.type='checkbox';el.checked=!!a.fieldValue&&a.fieldValue!=='Off'}
-        else if(a.radioButton){el=document.createElement('input');el.type='radio';el.name=a.fieldName;el.value=a.buttonValue;el.checked=a.fieldValue===a.buttonValue}
-        else if(a.fieldType==='Ch'){el=document.createElement('select');for(const o of a.options)el.add(new Option(o.displayValue,o.exportValue));el.value=[].concat(inicial)[0]}
-        else{el=document.createElement(a.multiLine?'textarea':'input');el.value=inicial;el.style.fontSize=(a.multiLine?14:Math.min(18,alto*.7))+'px'}
-        el.dataset.campo=a.fieldName;el.title=a.fieldName;
-        Object.assign(el.style,{left:Math.min(x1,x2)+'px',top:Math.min(y1,y2)+'px',width:Math.abs(x2-x1)+'px',height:alto+'px'});
-        el.oninput=()=>{valores[a.fieldName]=el.type==='checkbox'?el.checked:el.value;guardarLocal()};
-        div.append(el);total++;
-      }
+function zoom(z){escala=Math.min(2,Math.max(.3,z));$('hojas').style.zoom=escala}
+$('mas').onclick=()=>zoom(escala*1.2);
+$('menos').onclick=()=>zoom(escala/1.2);
+
+async function dibujar(datos,alCambiar){
+  const pdf=await pdfjs.getDocument({data:datos}).promise;
+  $('hojas').replaceChildren();
+  let total=0,ancho=0;
+  for(let n=1;n<=pdf.numPages;n++){
+    const pagina=await pdf.getPage(n),vp=pagina.getViewport({scale:1.5});
+    const div=document.createElement('div');div.className='pagina';
+    const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;ancho=Math.max(ancho,vp.width);
+    div.append(c);$('hojas').append(div);
+    await pagina.render({canvasContext:c.getContext('2d'),viewport:vp,annotationMode:pdfjs.AnnotationMode.ENABLE_FORMS}).promise;
+    for(const a of await pagina.getAnnotations()){
+      if(a.subtype!=='Widget'||a.pushButton||!a.fieldName)continue;
+      const [x1,y1,x2,y2]=vp.convertToViewportRectangle(a.rect),alto=Math.abs(y2-y1);
+      let el,inicial=[].concat(a.fieldValue??'')[0]??'';
+      if(a.checkBox){el=document.createElement('input');el.type='checkbox';inicial=!!inicial&&inicial!=='Off'}
+      else if(a.radioButton){el=document.createElement('input');el.type='radio';el.name=a.fieldName;el.value=a.buttonValue}
+      else if(a.fieldType==='Ch'){el=document.createElement('select');for(const o of a.options)el.add(new Option(o.displayValue,o.exportValue))}
+      else{el=document.createElement(a.multiLine?'textarea':'input');el.style.fontSize=(a.multiLine?14:Math.min(18,alto*.7))+'px'}
+      el.style.textAlign=['left','center','right'][a.textAlignment||0];el.dataset.campo=a.fieldName;el.dataset.inicial=JSON.stringify(inicial);el.title=a.fieldName;
+      Object.assign(el.style,{left:Math.min(x1,x2)+'px',top:Math.min(y1,y2)+'px',width:Math.abs(x2-x1)+'px',height:alto+'px'});
+      if(alCambiar)el.oninput=()=>{const v=el.type==='checkbox'?el.checked:el.value;valores[a.fieldName]=v;pintar();alCambiar(a.fieldName,v)};
+      else{el.readOnly=true;el.tabIndex=-1}
+      div.append(el);total++;
     }
-    pintar();
-    $('estado').textContent=total?total+' casillas listas. Se guarda solo en este navegador.':'Este PDF no tiene casillas editables.';
-  }catch(err){$('estado').textContent='No pude abrir ese PDF.';console.error(err)}
+  }
+  pintar();$('zoom').hidden=false;zoom(Math.min(1,(innerWidth-16)/ancho));
+  return total;
+}
+
+async function leerPdf(partes){
+  const trozos=await Promise.all([...Array(partes)].map((_,i)=>getDoc(doc(db,'worlds',sala,'pdf',String(i)))));
+  const bytes=trozos.map(t=>t.data().data.toUint8Array());
+  return new Uint8Array(await new Blob(bytes).arrayBuffer());
+}
+
+/* ---------- máster: mundos ---------- */
+function misMundos(uid){
+  $('mundos').hidden=false;estado('');
+  onSnapshot(query(collection(db,'worlds'),where('owner','==',uid)),s=>{
+    $('lista').replaceChildren(...s.docs.map(d=>{
+      const b=document.createElement('button');b.textContent=d.data().name;
+      b.onclick=()=>location.search='?mundo='+d.id;return b;
+    }));
+    if(s.empty)$('lista').textContent='Todavía no tenés mundos.';
+  },fallo);
+}
+$('crear').onclick=async()=>{
+  const name=$('nombreMundo').value.trim(),archivo=$('pdf').files[0];
+  if(!name||!archivo)return estado('Poné un nombre y elegí el PDF.');
+  if(archivo.size>5e6)return estado('Ese PDF pasa de 5 MB.');
+  $('crear').disabled=true;
+  try{
+    estado('Subiendo la ficha…');
+    const datos=new Uint8Array(await archivo.arrayBuffer());
+    await (await pdfjs.getDocument({data:datos.slice()}).promise).getPage(1);
+    const ref=doc(collection(db,'worlds')),TROZO=700000,partes=Math.ceil(datos.length/TROZO);
+    await setDoc(ref,{owner:auth.currentUser.uid,name,parts:0});
+    for(let i=0;i<partes;i++)await setDoc(doc(ref,'pdf',String(i)),{data:Bytes.fromUint8Array(datos.slice(i*TROZO,(i+1)*TROZO))});
+    await updateDoc(ref,{parts:partes});
+    location.search='?mundo='+ref.id;
+  }catch(e){fallo(e);$('crear').disabled=false}
 };
-$('guardar').onclick=()=>{
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(valores,null,1)],{type:'application/json'}));
-  a.download='mis-datos.json';a.click();
-};
-$('datos').onchange=async e=>{
-  if(!clave){$('estado').textContent='Primero abrí el PDF.';e.target.value='';return}
-  try{valores=JSON.parse(await e.target.files[0].text());pintar();guardarLocal();$('estado').textContent='Datos cargados.'}
-  catch{$('estado').textContent='Ese archivo no es válido.'}
-  e.target.value='';
-};
+
+/* ---------- máster: panel ---------- */
+async function panel(mundo){
+  $('invitar').hidden=false;document.body.classList.add('mirando');
+  $('invitar').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>estado('Invitación copiada. Pegásela a tus jugadores.'),()=>prompt('Copiá este enlace:',location.href));
+  estado('Cargando la ficha…');
+  await dibujar(await leerPdf(mundo.parts),null);
+  $('hojas').hidden=true;
+  let jugadores=[],elegido=null;
+  const mostrar=()=>{
+    $('jugadores').replaceChildren(...jugadores.map(j=>{
+      const b=document.createElement('button');b.textContent=j.name;if(j.id===elegido)b.className='activo';
+      b.onclick=()=>{elegido=j.id;mostrar()};return b;
+    }));
+    const j=jugadores.find(j=>j.id===elegido);
+    $('hojas').hidden=!j;
+    if(j){valores=j.values||{};pintar();estado('Viendo la ficha de '+j.name+' (en vivo).')}
+    else estado(jugadores.length?'Tocá un nombre para ver su ficha.':'Esperando jugadores. Usá «Copiar invitación».');
+  };
+  onSnapshot(collection(db,'worlds',sala,'players'),s=>{jugadores=s.docs.map(d=>({id:d.id,...d.data()}));mostrar()},fallo);
+}
+
+/* ---------- jugador ---------- */
+async function jugar(mundo,uid){
+  const ref=doc(db,'worlds',sala,'players',uid);
+  const abrir=async datos=>{
+    $('entrar').hidden=true;valores=datos.values||{};estado('Cargando tu ficha…');
+    let pendientes=new Map(),reloj;
+    const enviar=()=>{
+      clearTimeout(reloj);if(!pendientes.size)return;
+      const lote=pendientes;pendientes=new Map();
+      const args=[...lote].flatMap(([k,v])=>[new FieldPath('values',k),v]);
+      estado('Guardando…');
+      updateDoc(ref,...args).then(()=>{if(!pendientes.size)estado(datos.name+': todo guardado.')},fallo);
+    };
+    addEventListener('pagehide',enviar);
+    document.addEventListener('visibilitychange',enviar);
+    await dibujar(await leerPdf(mundo.parts),(k,v)=>{pendientes.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500)});
+    estado(datos.name+': tu ficha se guarda sola.');
+  };
+  const previo=await getDoc(ref);
+  if(previo.exists())return abrir(previo.data());
+  $('entrar').hidden=false;estado('');
+  $('unirse').onclick=async()=>{
+    const name=$('nombre').value.trim();if(!name)return estado('Escribí tu nombre.');
+    $('unirse').disabled=true;
+    try{await setDoc(ref,{name,values:{}});await abrir({name,values:{}})}catch(e){fallo(e);$('unirse').disabled=false}
+  };
+}
+
+/* ---------- arranque ---------- */
+$('google').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).then(()=>location.reload(),fallo);
+$('salir').onclick=()=>signOut(auth).then(()=>location.reload(),fallo);
+const quitar=onAuthStateChanged(auth,async user=>{
+  quitar();
+  try{
+    if(!sala){
+      if(user&&!user.isAnonymous)misMundos(user.uid);else{$('inicio').hidden=false;estado('')}
+      return;
+    }
+    if(!user)user=(await signInAnonymously(auth)).user;
+    const snap=await getDoc(doc(db,'worlds',sala));
+    if(!snap.exists()||!snap.data().parts)return estado('Ese mundo no existe o no terminó de crearse.');
+    const mundo=snap.data();$('titulo').textContent=mundo.name;
+    await (mundo.owner===user.uid?panel(mundo):jugar(mundo,user.uid));
+  }catch(e){fallo(e)}
+});
 </script></body></html>
