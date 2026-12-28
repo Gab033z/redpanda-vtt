@@ -44,10 +44,15 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 .enmesa>#chat{height:auto;box-sizing:border-box;padding-bottom:10px}
 .enmesa #mensajes{min-height:0}
 .enmesa #limpiar{margin:6px 0 0}
+.boton{display:inline-block;background:#eee;color:#000;border-radius:6px;padding:6px 10px;cursor:pointer}
+#imagenChat{margin:6px 0 0}
+#mensajes img{display:block;max-width:100%;max-height:220px;border-radius:6px;cursor:zoom-in}
+#visor{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+#visor img{max-width:96%;max-height:96%}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v0.6</small>
+<small>v0.7</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -94,10 +99,13 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 <main id="hojas"></main>
 </div>
 
+<div id="visor" hidden title="Tocá para cerrar"><img alt="Imagen ampliada"></div>
+
 <div id="chat" hidden>
   <div id="colores" class="colores" hidden></div>
   <p id="limpiar" hidden><button type="button" id="borrarChat">Borrar historial</button></p>
   <div id="mensajes"></div>
+  <p id="imagenChat" hidden><label class="boton">🖼 Enviar imagen<input id="foto" type="file" accept="image/*" hidden></label></p>
   <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
 </div>
 
@@ -218,6 +226,17 @@ function paleta(caja,elegido,alElegir){
   marcar(elegido);
 }
 
+async function comprimir(archivo,lado,maximo){
+  const img=await createImageBitmap(archivo),c=document.createElement('canvas');let blob;
+  do{
+    const k=Math.min(1,lado/Math.max(img.width,img.height));
+    c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));
+    const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
+    blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.8));lado*=.8;
+  }while(blob.size>maximo);
+  return blob;
+}
+
 function mesa(uid,nombre,color,ficha){
   const base=doc(db,'worlds',sala),esMaster=nombre===null;
   if(esMaster){nombre='Máster';color='#ffd54f'}
@@ -233,11 +252,21 @@ function mesa(uid,nombre,color,ficha){
     addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,color,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
   };
   let vistos=null;
+  const fotos=new Map();
+  const url=d=>URL.createObjectURL(new Blob([d.data.toUint8Array()],{type:'image/jpeg'}));
+  $('visor').onclick=()=>$('visor').hidden=true;
   onSnapshot(query(collection(db,'worlds',sala,'chat'),orderBy('t'),limitToLast(80)),s=>{
     const caja=$('mensajes'),abajo=caja.scrollHeight-caja.scrollTop-caja.clientHeight<40,antes=caja.scrollTop;
     $('mensajes').replaceChildren(...s.docs.map(d=>{
       const m=d.data(),p=document.createElement('p'),b=document.createElement('b');
-      b.textContent=(m.roll?'🎲 ':'')+m.name+': ';b.style.color=m.color||'';p.append(b,m.text);return p;
+      b.textContent=(m.roll?'🎲 ':'')+m.name+': ';b.style.color=m.color||'';p.append(b,m.text);
+      if(m.img){
+        if(!fotos.has(d.id))fotos.set(d.id,url({data:m.img}));
+        const i=document.createElement('img');i.src=fotos.get(d.id);i.alt='Imagen enviada por '+m.name;
+        i.onload=()=>{if(abajo)caja.scrollTop=caja.scrollHeight};
+        i.onclick=()=>{$('visor').querySelector('img').src=i.src;$('visor').hidden=false};p.append(i);
+      }
+      return p;
     }));
     caja.scrollTop=abajo?caja.scrollHeight:antes;
     const ultimo=s.docs.length?s.docs[s.docs.length-1].id:'';
@@ -247,7 +276,6 @@ function mesa(uid,nombre,color,ficha){
 
   let actual=null;
   const imagenes=new Map();
-  const url=d=>URL.createObjectURL(new Blob([d.data.toUint8Array()],{type:'image/jpeg'}));
   onSnapshot(base,async s=>{
     const id=s.data().scene||'';if(id===actual)return;actual=id;
     try{
@@ -258,15 +286,26 @@ function mesa(uid,nombre,color,ficha){
   },fallo);
   if(!esMaster)return;
 
-  $('controles').hidden=false;$('limpiar').hidden=false;
+  $('controles').hidden=false;$('limpiar').hidden=false;$('imagenChat').hidden=false;
+  $('foto').onchange=async e=>{
+    const archivo=e.target.files[0];if(!archivo)return;
+    try{
+      estado('Enviando imagen…');
+      const blob=await comprimir(archivo,1200,250000);
+      await addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,color,text:'',img:Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer())),t:serverTimestamp()});
+      estado('Imagen enviada al chat.');
+    }catch(err){fallo(err)}
+    e.target.value='';
+  };
   $('borrarChat').onclick=async()=>{
     if(!confirm('¿Borrar todo el chat para todos? No se puede deshacer.'))return;
     try{await vaciar('chat');estado('Chat borrado.')}catch(e){fallo(e)}
   };
   const elegir=id=>updateDoc(base,{scene:id}).catch(fallo);
+  const orden=docs=>[...docs].sort((a,b)=>(a.data().order||0)-(b.data().order||0)||a.id.localeCompare(b.id));
   onSnapshot(collection(db,'worlds',sala,'scenes'),s=>{
     const quitar=document.createElement('button');quitar.textContent='Sin fondo';quitar.onclick=()=>elegir('');
-    $('escenas').replaceChildren(quitar,...s.docs.map(d=>{
+    $('escenas').replaceChildren(quitar,...orden(s.docs).map((d,pos,lista)=>{
       if(!imagenes.has(d.id))imagenes.set(d.id,url(d.data()));
       const b=document.createElement('button'),i=document.createElement('img');
       i.src=imagenes.get(d.id);i.alt=d.data().name;b.title=d.data().name;b.append(i);b.onclick=()=>elegir(d.id);
@@ -276,23 +315,24 @@ function mesa(uid,nombre,color,ficha){
         if(!confirm('¿Borrar este fondo?'))return;
         try{if(actual===d.id)await updateDoc(base,{scene:''});await deleteDoc(d.ref)}catch(e){fallo(e)}
       };
-      grupo.append(b,x);return grupo;
+      const mover=(paso,texto,titulo)=>{
+        const f=document.createElement('button');f.textContent=texto;f.title=titulo;f.disabled=!lista[pos+paso];
+        f.onclick=async()=>{
+          const nueva=[...lista];[nueva[pos],nueva[pos+paso]]=[nueva[pos+paso],nueva[pos]];
+          try{const lote=writeBatch(db);nueva.forEach((n,i)=>lote.update(n.ref,{order:i+1}));await lote.commit()}catch(e){fallo(e)}
+        };return f;
+      };
+      const fila=document.createElement('div');fila.append(mover(-1,'◀','Mover antes'),x,mover(1,'▶','Mover después'));
+      grupo.append(b,fila);return grupo;
     }));
   },fallo);
   $('imagen').onchange=async e=>{
     const archivo=e.target.files[0];if(!archivo)return;
     try{
       estado('Subiendo imagen…');
-      const img=await createImageBitmap(archivo),c=document.createElement('canvas');
-      let lado=1600,blob;
-      do{
-        const k=Math.min(1,lado/Math.max(img.width,img.height));
-        c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));
-        c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-        blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.8));lado*=.8;
-      }while(blob.size>700000);
+      const blob=await comprimir(archivo,1600,700000);
       const ref=doc(collection(db,'worlds',sala,'scenes'));
-      await setDoc(ref,{name:archivo.name,data:Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()))});
+      await setDoc(ref,{name:archivo.name,order:Date.now(),data:Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()))});
       await elegir(ref.id);estado('Escena mostrada a la mesa.');
     }catch(err){fallo(err)}
     e.target.value='';
