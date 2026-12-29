@@ -86,14 +86,20 @@ select{font:inherit}
 .token.propio{pointer-events:auto;cursor:grab;touch-action:none}
 #jugadores button img,#retrato img{width:24px;height:24px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-right:6px;pointer-events:none}
 #jugadores button{touch-action:manipulation}@media(min-width:1000px){#jugadores button{touch-action:none}}
+#sonido{padding:8px 16px 0}#sonido input{vertical-align:middle}
+#bocina.falta{outline:3px solid #fff176}
+.enmesa>#sonido{flex:none}.enmesa>#musica{flex:1;min-height:0;overflow:auto;padding:0 16px}
+#pistas div{display:flex;gap:6px;margin:6px 0}#pistas div button:first-child{flex:1;text-align:left}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v1.2</small>
+<small>v1.3</small>
 <span id="titulo"></span>
+<button id="bocina" title="Música" aria-label="Música" hidden>🔊</button>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
 <div id="divisor" title="Arrastrá para cambiar el tamaño"></div>
+<div id="sonido" hidden><label>Volumen <input id="volumen" type="range" min="0" max="1" step="0.05" value="0.5"></label> <span id="sonando"></span></div>
 <div id="estado">Cargando…</div>
 
 <section id="inicio" hidden>
@@ -120,7 +126,7 @@ select{font:inherit}
   <button id="unirse">Entrar</button>
 </section>
 
-<nav id="pestanas" hidden><button id="verEscena">Escena</button><button id="verFicha">Ficha</button><button id="verChat">Chat</button><button id="verBiblioteca" hidden>Biblioteca</button></nav>
+<nav id="pestanas" hidden><button id="verEscena">Escena</button><button id="verFicha">Ficha</button><button id="verChat">Chat</button><button id="verBiblioteca" hidden>Biblioteca</button><button id="verMusica" hidden>Música</button></nav>
 
 <div id="escena" hidden>
   <div id="controles" hidden>
@@ -163,6 +169,12 @@ select{font:inherit}
   <p><button id="nuevaCarpeta">+ Carpeta</button> <label class="boton">Subir fotos<input id="subirFotos" type="file" accept="image/*" multiple hidden></label></p>
   <p><small>Arrastrá una foto a la escena, o tocala para ponerla en el centro.</small></p>
   <div id="fotos"></div>
+</div>
+
+<div id="musica" hidden>
+  <p><label class="boton">Subir audio<input id="subirAudio" type="file" accept="audio/*" multiple hidden></label> <button id="parar">⏹ Detener</button></p>
+  <p><small>MP3 de hasta 6 MB. Se repite hasta que pongas otro o lo detengas.</small></p>
+  <div id="pistas"></div>
 </div>
 
 <div id="chat" hidden>
@@ -277,13 +289,13 @@ const COLORES=['#ff8a80','#ffb74d','#fff176','#aed581','#4dd0e1','#90caf9','#b39
 let pestana='ficha';
 function ver(cual){
   pestana=cual;if(cual==='chat')$('verChat').textContent='Chat';
-  for(const [id,boton] of [['escena','verEscena'],['ficha','verFicha'],['chat','verChat'],['biblioteca','verBiblioteca']]){
+  for(const [id,boton] of [['escena','verEscena'],['ficha','verFicha'],['chat','verChat'],['biblioteca','verBiblioteca'],['musica','verMusica']]){
     $(id).hidden=id!==cual;$(boton).className=id===cual?'activo':'';
   }
   if(cual==='ficha')ajustar();
   if(cual==='chat')$('mensajes').scrollTop=$('mensajes').scrollHeight;
 }
-for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat'],['verBiblioteca','biblioteca']])$(b).onclick=()=>ver(c);
+for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat'],['verBiblioteca','biblioteca'],['verMusica','musica']])$(b).onclick=()=>ver(c);
 
 ancha.onchange=()=>{if(ancha.matches&&pestana==='escena')ver('ficha')};
 
@@ -383,6 +395,7 @@ function mesa(uid,nombre,color,ficha){
   let actual=null;
   const imagenes=new Map();
   const mapa=tablero(esMaster);
+  musica(esMaster);
   onSnapshot(base,async s=>{
     const mundo=s.data(),id=mundo.scene||'';
     mapa.rejilla(id,mundo.grid?.[id]);
@@ -748,6 +761,87 @@ function tablero(esMaster){
   };
 }
 
+/* ---------- música ---------- */
+function musica(esMaster){
+  const audio=new Audio(),cargados=new Map(),base=doc(db,'worlds',sala);
+  audio.loop=true;
+  let actual=null,pistas=[];
+  try{const v=localStorage.getItem('volumen');if(v!==null)$('volumen').value=v}catch{}
+  audio.volume=Number($('volumen').value);
+  $('volumen').oninput=()=>{audio.volume=Number($('volumen').value);try{localStorage.setItem('volumen',$('volumen').value)}catch{}};
+  $('bocina').hidden=false;
+  // todos entran en el mismo punto de la canción
+  const sonar=()=>{
+    if(!actual||!audio.src)return;
+    if(audio.duration)audio.currentTime=Math.max(0,(Date.now()-actual.start)/1000)%audio.duration;
+    audio.play().then(()=>$('bocina').classList.remove('falta'),()=>{
+      $('bocina').classList.add('falta');estado('Tocá 🔊 para escuchar la música.');
+    });
+  };
+  audio.onloadedmetadata=sonar;
+  $('bocina').onclick=()=>{
+    if($('bocina').classList.contains('falta')){$('sonido').hidden=false;sonar()}else $('sonido').hidden=!$('sonido').hidden;
+  };
+  async function cargar(id){
+    if(!cargados.has(id)){
+      const pista=(await getDoc(doc(db,'worlds',sala,'tracks',id))).data();
+      const trozos=await Promise.all([...Array(pista.parts)].map((_,i)=>getDoc(doc(db,'worlds',sala,'tracks',id,'parts',String(i)))));
+      cargados.set(id,{name:pista.name,url:URL.createObjectURL(new Blob(trozos.map(t=>t.data().data.toUint8Array()),{type:pista.type||'audio/mpeg'}))});
+    }
+    return cargados.get(id);
+  }
+  function lista(){
+    if(!esMaster)return;
+    $('pistas').replaceChildren(...pistas.map(p=>{
+      const fila=document.createElement('div'),b=document.createElement('button'),x=document.createElement('button');
+      b.textContent=(actual?.id===p.id?'♪ ':'▶ ')+p.name;if(actual?.id===p.id)b.className='activo';
+      b.onclick=()=>updateDoc(base,{music:{id:p.id,start:Date.now()}}).catch(fallo);
+      x.textContent='🗑';x.title='Borrar '+p.name;
+      x.onclick=async()=>{
+        if(!confirm('¿Borrar «'+p.name+'»?'))return;
+        try{
+          if(actual?.id===p.id)await updateDoc(base,{music:null});
+          await vaciar('tracks/'+p.id+'/parts');await deleteDoc(doc(db,'worlds',sala,'tracks',p.id));
+        }catch(e){fallo(e)}
+      };
+      fila.append(b,x);return fila;
+    }));
+    if(!pistas.length)$('pistas').textContent='Todavía no hay audios.';
+  }
+  onSnapshot(base,async s=>{
+    const m=s.data().music||null;
+    if(m?.id===actual?.id&&m?.start===actual?.start)return;
+    actual=m;lista();
+    if(!m){audio.pause();$('sonando').textContent='Sin música.';$('bocina').classList.remove('falta');return}
+    try{
+      const p=await cargar(m.id);if(actual!==m)return;
+      $('sonando').textContent='♪ '+p.name;
+      if(audio.src!==p.url)audio.src=p.url;else sonar();
+    }catch(e){fallo(e)}
+  },fallo);
+  if(!esMaster)return;
+
+  $('verMusica').hidden=false;
+  $('parar').onclick=()=>updateDoc(base,{music:null}).catch(fallo);
+  onSnapshot(collection(db,'worlds',sala,'tracks'),s=>{
+    pistas=s.docs.map(d=>({...d.data(),id:d.id})).filter(p=>p.parts).sort((a,b)=>a.name.localeCompare(b.name));lista();
+  },fallo);
+  $('subirAudio').onchange=async e=>{
+    const archivos=[...e.target.files];e.target.value='';
+    try{
+      for(const a of archivos){
+        if(a.size>6e6){estado(a.name+' pasa de 6 MB y no se subió.');continue}
+        estado('Subiendo '+a.name+'…');
+        const datos=new Uint8Array(await a.arrayBuffer()),ref=doc(collection(db,'worlds',sala,'tracks')),TROZO=700000,partes=Math.ceil(datos.length/TROZO);
+        const info={name:a.name.replace(/\.[^.]+$/,'').slice(0,60),type:a.type||'audio/mpeg'};
+        await setDoc(ref,{...info,parts:0});
+        for(let i=0;i<partes;i++)await setDoc(doc(db,'worlds',sala,'tracks',ref.id,'parts',String(i)),{data:Bytes.fromUint8Array(datos.slice(i*TROZO,(i+1)*TROZO))});
+        await updateDoc(ref,{parts:partes});estado(info.name+' guardado.');
+      }
+    }catch(err){fallo(err)}
+  };
+}
+
 /* ---------- biblioteca (solo máster) ---------- */
 function biblioteca(mapa){
   $('verBiblioteca').hidden=false;
@@ -851,7 +945,8 @@ async function borrarMundo(id,nombre){
   try{
     estado('Borrando…');
     for(const e of (await getDocs(collection(db,'worlds',id,'scenes'))).docs)await vaciar('scenes/'+e.id+'/tokens',id);
-    for(const parte of ['players','pregens','folders','library','chat','scenes','pdf'])await vaciar(parte,id);
+    for(const t of (await getDocs(collection(db,'worlds',id,'tracks'))).docs)await vaciar('tracks/'+t.id+'/parts',id);
+    for(const parte of ['tracks','players','pregens','folders','library','chat','scenes','pdf'])await vaciar(parte,id);
     await deleteDoc(doc(db,'worlds',id));estado('Mundo borrado.');
   }catch(e){fallo(e)}
 }
