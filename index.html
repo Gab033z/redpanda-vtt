@@ -49,10 +49,12 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 #mensajes img{display:block;max-width:100%;max-height:220px;border-radius:6px;cursor:zoom-in}
 #visor{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
 #visor img{max-width:96%;max-height:96%}
+#modos{display:flex;gap:6px;margin-top:6px}#modos button{flex:1;padding:4px}
+#mensajes p{white-space:pre-wrap}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v0.7</small>
+<small>v0.8</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -102,10 +104,10 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 <div id="visor" hidden title="Tocá para cerrar"><img alt="Imagen ampliada"></div>
 
 <div id="chat" hidden>
-  <div id="colores" class="colores" hidden></div>
   <p id="limpiar" hidden><button type="button" id="borrarChat">Borrar historial</button></p>
   <div id="mensajes"></div>
   <p id="imagenChat" hidden><label class="boton">🖼 Enviar imagen<input id="foto" type="file" accept="image/*" hidden></label></p>
+  <div id="modos"><button type="button" value="" class="activo">Normal</button><button type="button" value="ventaja">Ventaja</button><button type="button" value="desventaja">Desventaja</button></div>
   <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
 </div>
 
@@ -178,6 +180,26 @@ async function dibujar(datos,alCambiar){
   return total;
 }
 
+function guardador(alGuardar){
+  const pendientes=new Map();let reloj;
+  const enviar=()=>{
+    clearTimeout(reloj);
+    for(const [ruta,{ref,cambios}] of pendientes){
+      pendientes.delete(ruta);estado('Guardando…');
+      updateDoc(ref,...[...cambios].flatMap(([k,v])=>[new FieldPath('values',k),v])).then(()=>{if(!pendientes.size)alGuardar()},fallo);
+    }
+  };
+  addEventListener('pagehide',enviar);
+  document.addEventListener('visibilitychange',enviar);
+  return{
+    poner(ref,k,v){
+      if(!pendientes.has(ref.path))pendientes.set(ref.path,{ref,cambios:new Map()});
+      pendientes.get(ref.path).cambios.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500);
+    },
+    de:ref=>Object.fromEntries(pendientes.get(ref.path)?.cambios||[])
+  };
+}
+
 async function leerPdf(partes){
   const trozos=await Promise.all([...Array(partes)].map((_,i)=>getDoc(doc(db,'worlds',sala,'pdf',String(i)))));
   const bytes=trozos.map(t=>t.data().data.toUint8Array());
@@ -201,6 +223,22 @@ for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat
 ancha.onchange=()=>{if(ancha.matches&&pestana==='escena')ver('ficha')};
 
 const azar=caras=>{const max=Math.floor(2**32/caras)*caras,n=new Uint32Array(1);do crypto.getRandomValues(n);while(n[0]>=max);return n[0]%caras+1};
+function tirarVarias(texto,modo){
+  const rep=texto.match(/^\s*(?:\/r\s*)?(\d+)\s*#(.+)$/i);
+  const veces=rep?Number(rep[1]):1,formula=rep?rep[2]:texto;
+  if(veces<1||veces>20)return null;
+  const lineas=[];
+  for(let i=0;i<veces;i++){
+    const a=tirar(formula);if(!a)return null;
+    let linea=a.texto;
+    if(modo){
+      const b=tirar(formula),queda=(modo==='ventaja'?Math.max:Math.min)(a.total,b.total);
+      linea=(modo==='ventaja'?'Ventaja':'Desventaja')+': '+a.texto+' | '+b.texto+' → queda '+queda;
+    }
+    lineas.push(linea);
+  }
+  return (lineas.length>1?'\n':'')+lineas.join('\n');
+}
 function tirar(texto){
   const f=texto.replace(/\s+/g,'').toLowerCase().replace(/^\/r/,'');
   if(!/^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/.test(f)||!f.includes('d'))return null;
@@ -214,7 +252,7 @@ function tirar(texto){
     }else{v=Number(t);ver=t}
     total+=s*v;partes.push((partes.length?(s<0?' - ':' + '):(s<0?'-':''))+ver);
   }
-  return f+' → '+partes.join('')+' = '+total;
+  return {texto:f+' → '+partes.join('')+' = '+total,total};
 }
 
 function paleta(caja,elegido,alElegir){
@@ -242,13 +280,18 @@ function mesa(uid,nombre,color,ficha){
   if(esMaster){nombre='Máster';color='#ffd54f'}
   else{
     color=color||COLORES[[...uid].reduce((a,c)=>a+c.charCodeAt(0),0)%COLORES.length];
-    paleta($('colores'),color,c=>{color=c;updateDoc(ficha,{color:c}).catch(fallo)});
-    $('colores').hidden=false;
+
   }
   document.body.classList.add('enmesa');$('pestanas').hidden=false;ver('ficha');
+  let modo='';
+  const poner=m=>{modo=m;[...$('modos').children].forEach(b=>b.className=b.value===m?'activo':'')};
+  for(const b of $('modos').children)b.onclick=()=>poner(b.value);
   $('enviar').onsubmit=e=>{
     e.preventDefault();const t=$('texto').value.trim();if(!t)return;
-    const tirada=tirar(t);$('texto').value='';$('mensajes').scrollTop=$('mensajes').scrollHeight;
+    const tirada=tirarVarias(t,modo);
+    if(tirada&&tirada.length>2000)return estado('Esa tirada es demasiado larga.');
+    if(tirada)poner('');
+    $('texto').value='';$('mensajes').scrollTop=$('mensajes').scrollHeight;
     addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,color,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
   };
   let vistos=null;
@@ -386,13 +429,15 @@ $('crear').onclick=async()=>{
 
 /* ---------- máster: panel ---------- */
 async function panel(mundo){
-  $('invitar').hidden=false;document.body.classList.add('mirando');
+  $('invitar').hidden=false;
   $('invitar').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>estado('Invitación copiada. Pegásela a tus jugadores.'),()=>prompt('Copiá este enlace:',location.href));
   estado('Cargando la ficha…');
   mesa(auth.currentUser.uid,null);
-  await dibujar(await leerPdf(mundo.parts),null);
-  $('hojas').hidden=true;
   let jugadores=[],elegido=null;
+  const de=id=>doc(db,'worlds',sala,'players',id);
+  const cola=guardador(()=>estado('Cambios guardados.'));
+  await dibujar(await leerPdf(mundo.parts),(k,v)=>{if(elegido)cola.poner(de(elegido),k,v)});
+  $('hojas').hidden=true;
   const mostrar=()=>{
     $('jugadores').replaceChildren(...jugadores.map(j=>{
       const b=document.createElement('button');b.textContent=j.name;b.style.borderLeft='8px solid '+(j.color||'transparent');if(j.id===elegido)b.className='activo';
@@ -401,7 +446,7 @@ async function panel(mundo){
     const j=jugadores.find(j=>j.id===elegido);
     $('opciones').hidden=!j;
     $('hojas').hidden=!j;
-    if(j){valores=j.values||{};pintar();estado('Viendo la ficha de '+j.name+' (en vivo).')}
+    if(j){valores={...j.values,...cola.de(de(j.id))};pintar();estado('Ficha de '+j.name+': podés verla y editarla.')}
     else estado(jugadores.length?'Tocá un nombre para ver su ficha.':'Esperando jugadores. Usá «Copiar invitación».');
   };
   $('recuperar').onclick=()=>{
@@ -435,19 +480,17 @@ async function jugar(mundo,uid){
   }
   const abrir=async datos=>{
     $('entrar').hidden=true;valores=datos.values||{};estado('Cargando tu ficha…');
-    let pendientes=new Map(),reloj;
-    const enviar=()=>{
-      clearTimeout(reloj);if(!pendientes.size)return;
-      const lote=pendientes;pendientes=new Map();
-      const args=[...lote].flatMap(([k,v])=>[new FieldPath('values',k),v]);
-      estado('Guardando…');
-      updateDoc(ref,...args).then(()=>{if(!pendientes.size)estado(datos.name+': todo guardado.')},fallo);
-    };
-    addEventListener('pagehide',enviar);
-    document.addEventListener('visibilitychange',enviar);
+    const cola=guardador(()=>estado(datos.name+': todo guardado.'));
     mesa(uid,datos.name,datos.color,ref);
-    await dibujar(await leerPdf(mundo.parts),(k,v)=>{pendientes.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500)});
+    await dibujar(await leerPdf(mundo.parts),(k,v)=>cola.poner(ref,k,v));
     estado(datos.name+': tu ficha se guarda sola.');
+    onSnapshot(ref,s=>{
+      if(!s.exists())return;
+      const nuevos={...s.data().values,...cola.de(ref)};
+      const cambio=Object.keys(nuevos).some(k=>nuevos[k]!==valores[k]);
+      valores=nuevos;pintar();
+      if(cambio)estado('Tu máster cambió algo en tu ficha.');
+    },e=>e.code==='permission-denied'?estado('Tu ficha se pasó a otro dispositivo.'):fallo(e));
   };
   let previo;
   try{previo=await getDoc(ref)}
