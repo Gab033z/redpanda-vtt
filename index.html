@@ -18,7 +18,7 @@ button,input[type=text]{font:inherit;padding:8px 12px;border-radius:6px;border:0
 .pagina input[type=checkbox],.pagina input[type=radio]{accent-color:#111;cursor:pointer}
 .mirando .pagina input,.mirando .pagina textarea,.mirando .pagina select{pointer-events:none}
 nav{display:flex;gap:6px;padding:0 16px 8px}
-#escena{padding:0 16px}#fondo{display:block;max-width:100%;max-height:75vh;margin:auto}
+#escena{padding:0 16px}
 #escenas{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}#escenas img{height:60px;display:block}#escenas button{padding:4px}
 #chat{display:flex;flex-direction:column;height:65vh;padding:0 16px}
 #mensajes{flex:1;overflow-y:auto;background:#1d1d22;border-radius:6px;padding:8px;overflow-wrap:anywhere}
@@ -31,7 +31,6 @@ nav{display:flex;gap:6px;padding:0 16px 8px}
 body.enmesa{padding-left:calc(100vw - var(--panel,48vw))}
 .enmesa #divisor{display:block;position:fixed;top:0;bottom:0;left:calc(100vw - var(--panel,48vw) - 5px);width:10px;cursor:col-resize;touch-action:none;background:#8f2f16;z-index:4}
 .enmesa #escena{display:flex!important;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:calc(100vw - var(--panel,48vw));box-sizing:border-box;padding:12px;background:#111114;z-index:3}
-.enmesa #fondo{flex:1;min-height:0;width:100%;max-height:none;object-fit:contain}
 .enmesa #escenas{max-height:150px;overflow-y:auto}
 .enmesa #sinFondo{margin:auto}
 .enmesa #verEscena{display:none}
@@ -58,10 +57,24 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 .escena>button:first-child{touch-action:none;cursor:grab}.escena img{pointer-events:none}.escena.arrastrando{opacity:.4}
 select{font:inherit}
 #entrar select{padding:8px}
+.enmesa>#escena:not([hidden]){display:flex;flex-direction:column}
+#tablero{flex:1;min-height:200px;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#mapa{position:relative;flex:none}#mapa>*{position:absolute;inset:0}#fondo{width:100%;height:100%}
+#rejilla{pointer-events:none;opacity:.6}#tokens{pointer-events:none}
+.token{position:absolute;transform:translate(-50%,-50%);aspect-ratio:1;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.token img{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 2px 3px #000b)}
+.token.oculto{opacity:.4}.mio .token{pointer-events:auto;cursor:grab;touch-action:none}
+#cuadricula{margin-bottom:8px}#cuadricula label{display:inline-block;margin:6px 12px 0 0}
+.enmesa>#biblioteca{flex:1;min-height:0;overflow:auto;padding:0 16px}
+#carpetas{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px;padding-bottom:12px}
+#fotos button{padding:4px;touch-action:pan-y;user-select:none;-webkit-user-select:none;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#fotos img{display:block;width:100%;height:72px;object-fit:contain;pointer-events:none}
+.fantasma{position:fixed;width:64px;height:64px;object-fit:contain;transform:translate(-50%,-50%);pointer-events:none;z-index:30;opacity:.8}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v0.9.1</small>
+<small>v1.0</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -92,14 +105,21 @@ select{font:inherit}
   <button id="unirse">Entrar</button>
 </section>
 
-<nav id="pestanas" hidden><button id="verEscena">Escena</button><button id="verFicha">Ficha</button><button id="verChat">Chat</button></nav>
+<nav id="pestanas" hidden><button id="verEscena">Escena</button><button id="verFicha">Ficha</button><button id="verChat">Chat</button><button id="verBiblioteca" hidden>Biblioteca</button></nav>
 
 <div id="escena" hidden>
   <div id="controles" hidden>
     <label>Subir fondo: <input id="imagen" type="file" accept="image/*"></label>
     <div id="escenas"></div>
+    <details id="cuadricula"><summary>Cuadrícula</summary>
+      <label><input id="gVer" type="checkbox"> Mostrar</label>
+      <label>Color <input id="gColor" type="color" value="#ffffff"></label>
+      <label>Casillas a lo ancho <input id="gCols" type="range" min="5" max="60" value="20"> <output id="gNum">20</output></label>
+      <label>Mover ↔ <input id="gX" type="range" min="0" max="1" step="0.02" value="0"></label>
+      <label>Mover ↕ <input id="gY" type="range" min="0" max="1" step="0.02" value="0"></label>
+    </details>
   </div>
-  <img id="fondo" alt="Escena actual" hidden>
+  <div id="tablero" hidden><div id="mapa"><img id="fondo" alt="Escena actual" draggable="false"><div id="rejilla"></div><div id="tokens"></div></div></div>
   <p id="sinFondo">Todavía no hay ninguna escena.</p>
 </div>
 
@@ -109,11 +129,17 @@ select{font:inherit}
   <button id="nuevoPj" title="Nuevo personaje pregenerado" hidden>+</button>
   <button id="aparte" title="Sacar la ficha a otra ventana" aria-label="Sacar la ficha a otra ventana" hidden>↗</button>
 </div>
-<div id="menu" role="menu" hidden></div>
 <main id="hojas"></main>
 </div>
 
 <div id="visor" hidden title="Tocá para cerrar"><img alt="Imagen ampliada"></div>
+
+<div id="biblioteca" hidden>
+  <div id="carpetas"></div>
+  <p><button id="nuevaCarpeta">+ Carpeta</button> <label class="boton">Subir fotos<input id="subirFotos" type="file" accept="image/*" multiple hidden></label></p>
+  <p><small>Arrastrá una foto a la escena, o tocala para ponerla en el centro.</small></p>
+  <div id="fotos"></div>
+</div>
 
 <div id="chat" hidden>
   <p id="limpiar" hidden><button type="button" id="borrarChat">Borrar historial</button></p>
@@ -121,6 +147,8 @@ select{font:inherit}
   <p id="imagenChat" hidden><label class="boton">🖼 Enviar imagen<input id="foto" type="file" accept="image/*" hidden></label></p>
   <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
 </div>
+
+<div id="menu" role="menu" hidden></div>
 
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
@@ -225,13 +253,13 @@ const COLORES=['#ff8a80','#ffb74d','#fff176','#aed581','#4dd0e1','#90caf9','#b39
 let pestana='ficha';
 function ver(cual){
   pestana=cual;if(cual==='chat')$('verChat').textContent='Chat';
-  for(const [id,boton] of [['escena','verEscena'],['ficha','verFicha'],['chat','verChat']]){
+  for(const [id,boton] of [['escena','verEscena'],['ficha','verFicha'],['chat','verChat'],['biblioteca','verBiblioteca']]){
     $(id).hidden=id!==cual;$(boton).className=id===cual?'activo':'';
   }
   if(cual==='ficha')ajustar();
   if(cual==='chat')$('mensajes').scrollTop=$('mensajes').scrollHeight;
 }
-for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat']])$(b).onclick=()=>ver(c);
+for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat'],['verBiblioteca','biblioteca']])$(b).onclick=()=>ver(c);
 
 ancha.onchange=()=>{if(ancha.matches&&pestana==='escena')ver('ficha')};
 
@@ -279,13 +307,13 @@ function paleta(caja,elegido,alElegir){
   marcar(elegido);
 }
 
-async function comprimir(archivo,lado,maximo){
+async function comprimir(archivo,lado,maximo,tipo='image/jpeg'){
   const img=await createImageBitmap(archivo),c=document.createElement('canvas');let blob;
   do{
     const k=Math.min(1,lado/Math.max(img.width,img.height));
     c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));
-    const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
-    blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.8));lado*=.8;
+    const g=c.getContext('2d');if(tipo==='image/jpeg'){g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height)}g.drawImage(img,0,0,c.width,c.height);
+    blob=await new Promise(ok=>c.toBlob(ok,tipo,.8));lado*=.8;
   }while(blob.size>maximo);
   return blob;
 }
@@ -330,12 +358,16 @@ function mesa(uid,nombre,color,ficha){
 
   let actual=null;
   const imagenes=new Map();
+  const mapa=tablero(esMaster);
   onSnapshot(base,async s=>{
-    const id=s.data().scene||'';if(id===actual)return;actual=id;
+    const mundo=s.data(),id=mundo.scene||'';
+    mapa.rejilla(id,mundo.grid?.[id]);
+    if(id===actual)return;actual=id;
+    mapa.quitar();$('tablero').hidden=true;
     try{
       if(id&&!imagenes.has(id)){const d=await getDoc(doc(db,'worlds',sala,'scenes',id));if(d.exists())imagenes.set(id,url(d.data()))}
       if(id!==actual)return;
-      const src=imagenes.get(id);$('fondo').hidden=!src;$('sinFondo').hidden=!!src;if(src)$('fondo').src=src;
+      const src=imagenes.get(id);$('tablero').hidden=!src;$('sinFondo').hidden=!!src;if(src)mapa.poner(id,src);
     }catch(e){fallo(e)}
   },fallo);
   if(!esMaster)return;
@@ -391,7 +423,7 @@ function mesa(uid,nombre,color,ficha){
       x.textContent='🗑';x.title='Borrar '+d.data().name;grupo.className='escena';
       x.onclick=async()=>{
         if(!confirm('¿Borrar este fondo?'))return;
-        try{if(actual===d.id)await updateDoc(base,{scene:''});await deleteDoc(d.ref)}catch(e){fallo(e)}
+        try{if(actual===d.id)await updateDoc(base,{scene:''});await vaciar('scenes/'+d.id+'/tokens');await deleteDoc(d.ref)}catch(e){fallo(e)}
       };
       grupo.dataset.id=d.id;b.onpointerdown=e=>arrastrar(e,grupo,lista);
       grupo.append(b,x);return grupo;
@@ -408,6 +440,207 @@ function mesa(uid,nombre,color,ficha){
     }catch(err){fallo(err)}
     e.target.value='';
   };
+  biblioteca(mapa);
+}
+
+/* ---------- menú contextual ---------- */
+const cerrarMenu=()=>$('menu').hidden=true;
+addEventListener('pointerdown',e=>{if(!$('menu').contains(e.target))cerrarMenu()});
+addEventListener('keydown',e=>{if(e.key==='Escape')cerrarMenu()});
+// cada opción es [texto, acción]; un texto suelto es un subtítulo
+function abrirMenu(x,y,opciones){
+  const m=$('menu');
+  m.replaceChildren(...opciones.map(o=>{
+    if(typeof o==='string'){const t=document.createElement('small');t.textContent=o;return t}
+    const b=document.createElement('button');b.textContent=o[0];b.onclick=()=>{cerrarMenu();o[1]()};return b;
+  }));
+  m.hidden=false;
+  m.style.left=Math.max(4,Math.min(x,innerWidth-m.offsetWidth-4))+'px';
+  m.style.top=Math.max(4,Math.min(y,innerHeight-m.offsetHeight-4))+'px';
+}
+
+/* ---------- tablero: mapa, cuadrícula y tokens ---------- */
+function tablero(esMaster){
+  const img=$('fondo');
+  let escena='',rej=null,dejar=null,lista=[],moviendo=null,reloj,pendiente=null;
+  const urls=new Map();
+  const tok=(sid,id)=>doc(db,'worlds',sala,'scenes',sid,'tokens',id);
+  const tam=()=>rej?.on?1/rej.cols:1/15;
+  if(esMaster)$('mapa').classList.add('mio');
+
+  function medir(){
+    const caja=$('tablero');if(!caja.clientWidth||!img.naturalWidth)return;
+    const k=Math.min(caja.clientWidth/img.naturalWidth,caja.clientHeight/img.naturalHeight);
+    $('mapa').style.width=img.naturalWidth*k+'px';$('mapa').style.height=img.naturalHeight*k+'px';
+    pintarRejilla();
+  }
+  new ResizeObserver(medir).observe($('tablero'));img.onload=medir;
+
+  function pintarRejilla(){
+    const g=$('rejilla'),ancho=$('mapa').clientWidth;
+    g.hidden=!rej?.on;if(g.hidden||!ancho)return;
+    const c=ancho/rej.cols;
+    g.style.backgroundImage=`linear-gradient(to right,${rej.color} 1px,transparent 1px),linear-gradient(to bottom,${rej.color} 1px,transparent 1px)`;
+    g.style.backgroundSize=c+'px '+c+'px';g.style.backgroundPosition=rej.x*c+'px '+rej.y*c+'px';
+  }
+
+  function pintarTokens(){
+    $('tokens').replaceChildren(...lista.map(t=>{
+      if(!urls.has(t.id))urls.set(t.id,URL.createObjectURL(new Blob([t.data.toUint8Array()],{type:'image/webp'})));
+      const d=document.createElement('div'),i=document.createElement('img');
+      d.className='token'+(t.hidden?' oculto':'');d.title=t.name;i.src=urls.get(t.id);i.alt=t.name;d.append(i);
+      Object.assign(d.style,{left:t.x*100+'%',top:t.y*100+'%',width:t.size*100+'%'});
+      if(esMaster){
+        d.onpointerdown=e=>mover(e,d,t);
+        d.oncontextmenu=e=>{
+          e.preventDefault();const sid=escena,cambiar=c=>updateDoc(tok(sid,t.id),c).catch(fallo);
+          abrirMenu(e.clientX,e.clientY,[t.name,
+            ['Agrandar',()=>cambiar({size:Math.min(.6,t.size*1.3)})],
+            ['Achicar',()=>cambiar({size:Math.max(.015,t.size/1.3)})],
+            [t.hidden?'Mostrar a los jugadores':'Ocultar a los jugadores',()=>cambiar({hidden:!t.hidden})],
+            ['Quitar de la escena',()=>deleteDoc(tok(sid,t.id)).catch(fallo)]]);
+        };
+      }
+      return d;
+    }));
+  }
+
+  function mover(e,d,t){
+    if(e.button)return;e.preventDefault();cerrarMenu();
+    const caja=$('mapa').getBoundingClientRect(),sid=escena,x0=e.clientX,y0=e.clientY;
+    let x=t.x,y=t.y,movido=false;moviendo=t.id;
+    const paso=ev=>{
+      if(!movido&&Math.hypot(ev.clientX-x0,ev.clientY-y0)<5)return;movido=true;
+      x=Math.min(1,Math.max(0,t.x+(ev.clientX-x0)/caja.width));y=Math.min(1,Math.max(0,t.y+(ev.clientY-y0)/caja.height));
+      d.style.left=x*100+'%';d.style.top=y*100+'%';
+    };
+    const fin=()=>{
+      removeEventListener('pointermove',paso);removeEventListener('pointerup',fin);removeEventListener('pointercancel',fin);
+      moviendo=null;if(movido){t.x=x;t.y=y;updateDoc(tok(sid,t.id),{x,y}).catch(fallo)}
+    };
+    addEventListener('pointermove',paso);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
+  }
+
+  // controles de cuadrícula (solo máster)
+  const leer=()=>({on:$('gVer').checked,color:$('gColor').value,cols:Number($('gCols').value),x:Number($('gX').value),y:Number($('gY').value)});
+  const guardarRejilla=()=>{
+    clearTimeout(reloj);if(!pendiente)return;const [sid,g]=pendiente;pendiente=null;
+    updateDoc(doc(db,'worlds',sala),new FieldPath('grid',sid),g).catch(fallo);
+  };
+  if(esMaster)for(const id of ['gVer','gColor','gCols','gX','gY'])$(id).oninput=()=>{
+    if(!escena)return estado('Primero mostrá una escena.');
+    if(id!=='gVer')$('gVer').checked=true;
+    rej=leer();$('gNum').textContent=rej.cols;pintarRejilla();
+    pendiente=[escena,rej];clearTimeout(reloj);reloj=setTimeout(guardarRejilla,400);
+  };
+
+  return{
+    quitar(){guardarRejilla();dejar?.();dejar=null;escena='';lista=[];pintarTokens()},
+    rejilla(sid,g){
+      if(pendiente&&pendiente[0]===sid)return;
+      rej=g||null;pintarRejilla();
+      const v=g||{on:false,color:'#ffffff',cols:20,x:0,y:0};
+      $('gVer').checked=v.on;$('gColor').value=v.color;$('gCols').value=v.cols;$('gNum').textContent=v.cols;$('gX').value=v.x;$('gY').value=v.y;
+    },
+    poner(sid,src){
+      escena=sid;img.src=src;medir();
+      const col=collection(db,'worlds',sala,'scenes',sid,'tokens');
+      dejar=onSnapshot(esMaster?col:query(col,where('hidden','==',false)),s=>{
+        lista=s.docs.map(d=>({...d.data(),id:d.id}));if(!moviendo)pintarTokens();
+      },fallo);
+    },
+    async agregar(foto,clientX,clientY){
+      if(!escena)return estado('Primero mostrá una escena.');
+      let x=.5,y=.5;
+      if(clientX!==undefined){const c=$('mapa').getBoundingClientRect();x=(clientX-c.left)/c.width;y=(clientY-c.top)/c.height}
+      try{await setDoc(doc(collection(db,'worlds',sala,'scenes',escena,'tokens')),{name:foto.name,data:foto.data,x,y,size:tam(),hidden:false});estado(foto.name+' puesto en la escena.')}
+      catch(e){fallo(e)}
+    }
+  };
+}
+
+/* ---------- biblioteca (solo máster) ---------- */
+function biblioteca(mapa){
+  $('verBiblioteca').hidden=false;
+  let carpetas=[],fotos=[],abierta='';
+  const urls=new Map();
+  const src=f=>{if(!urls.has(f.id))urls.set(f.id,URL.createObjectURL(new Blob([f.data.toUint8Array()],{type:'image/webp'})));return urls.get(f.id)};
+  const carpeta=id=>doc(db,'worlds',sala,'folders',id),foto=id=>doc(db,'worlds',sala,'library',id);
+  const pedir=(texto,antes='')=>(prompt(texto,antes)||'').trim().slice(0,40);
+
+  function mostrar(){
+    $('carpetas').replaceChildren(...[{id:'',name:'Sin carpeta'},...carpetas].map(c=>{
+      const b=document.createElement('button');b.textContent='📁 '+c.name;b.className=c.id===abierta?'activo':'';
+      b.onclick=()=>{abierta=c.id;mostrar()};
+      if(c.id)b.oncontextmenu=e=>{
+        e.preventDefault();
+        abrirMenu(e.clientX,e.clientY,[c.name,
+          ['Cambiar nombre',()=>{const name=pedir('Nuevo nombre:',c.name);if(name)updateDoc(carpeta(c.id),{name}).catch(fallo)}],
+          ['Borrar carpeta',async()=>{
+            if(!confirm('¿Borrar la carpeta «'+c.name+'»? Sus fotos pasan a «Sin carpeta».'))return;
+            try{for(const f of fotos.filter(f=>f.folder===c.id))await updateDoc(foto(f.id),{folder:''});await deleteDoc(carpeta(c.id));if(abierta===c.id)abierta='';mostrar()}catch(err){fallo(err)}
+          }]]);
+      };
+      return b;
+    }));
+    const visibles=fotos.filter(f=>(f.folder||'')===abierta);
+    $('fotos').replaceChildren(...visibles.map(f=>{
+      const b=document.createElement('button'),i=document.createElement('img');
+      i.src=src(f);i.alt=f.name;b.title=f.name;b.append(i,f.name);
+      b.onpointerdown=e=>arrastrarFoto(e,f);
+      b.onclick=()=>{if(!arrastrada){mapa.agregar(f);if(!ancha.matches)ver('escena')}};
+      b.oncontextmenu=e=>{
+        e.preventDefault();
+        abrirMenu(e.clientX,e.clientY,[f.name,
+          ['Poner en la escena',()=>mapa.agregar(f)],
+          ['Cambiar nombre',()=>{const name=pedir('Nuevo nombre:',f.name);if(name)updateDoc(foto(f.id),{name}).catch(fallo)}],
+          'Mover a',
+          ...[{id:'',name:'Sin carpeta'},...carpetas].filter(c=>c.id!==abierta).map(c=>['📁 '+c.name,()=>updateDoc(foto(f.id),{folder:c.id}).catch(fallo)]),
+          ' ',
+          ['Borrar de la biblioteca',()=>{if(confirm('¿Borrar «'+f.name+'»?'))deleteDoc(foto(f.id)).catch(fallo)}]]);
+      };
+      return b;
+    }));
+    if(!visibles.length)$('fotos').textContent='No hay fotos acá.';
+  }
+
+  let arrastrada=false;
+  function arrastrarFoto(e,f){
+    if(e.button)return;
+    const x0=e.clientX,y0=e.clientY;arrastrada=false;let sombra=null;
+    const paso=ev=>{
+      if(!sombra){
+        if(Math.hypot(ev.clientX-x0,ev.clientY-y0)<8)return;
+        arrastrada=true;sombra=document.createElement('img');sombra.src=src(f);sombra.className='fantasma';document.body.append(sombra);
+      }
+      sombra.style.left=ev.clientX+'px';sombra.style.top=ev.clientY+'px';
+    };
+    const fin=ev=>{
+      removeEventListener('pointermove',paso);removeEventListener('pointerup',fin);removeEventListener('pointercancel',fin);
+      sombra?.remove();
+      if(sombra&&ev.type==='pointerup'&&document.elementFromPoint(ev.clientX,ev.clientY)?.closest('#mapa'))mapa.agregar(f,ev.clientX,ev.clientY);
+    };
+    addEventListener('pointermove',paso);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
+  }
+
+  $('nuevaCarpeta').onclick=async()=>{
+    const name=pedir('Nombre de la carpeta:');if(!name)return;
+    try{const ref=doc(collection(db,'worlds',sala,'folders'));abierta=ref.id;await setDoc(ref,{name});mostrar()}catch(e){fallo(e)}
+  };
+  $('subirFotos').onchange=async e=>{
+    const archivos=[...e.target.files],destino=abierta;e.target.value='';
+    try{
+      for(const [n,a] of archivos.entries()){
+        estado('Subiendo foto '+(n+1)+' de '+archivos.length+'…');
+        const blob=await comprimir(a,400,90000,'image/webp');
+        await setDoc(doc(collection(db,'worlds',sala,'library')),{name:a.name.replace(/\.[^.]+$/,'').slice(0,40),folder:destino,data:Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()))});
+      }
+      if(archivos.length)estado('Fotos guardadas en la biblioteca.');
+    }catch(err){fallo(err)}
+  };
+  const con=s=>s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>a.name.localeCompare(b.name));
+  onSnapshot(collection(db,'worlds',sala,'folders'),s=>{carpetas=con(s);mostrar()},fallo);
+  onSnapshot(collection(db,'worlds',sala,'library'),s=>{fotos=con(s);mostrar()},fallo);
 }
 
 /* ---------- máster: mundos ---------- */
@@ -421,7 +654,8 @@ async function borrarMundo(id,nombre){
   if(!confirm('¿Borrar el mundo «'+nombre+'»? Se pierden sus fichas, fondos y chat. No se puede deshacer.'))return;
   try{
     estado('Borrando…');
-    for(const parte of ['players','pregens','chat','scenes','pdf'])await vaciar(parte,id);
+    for(const e of (await getDocs(collection(db,'worlds',id,'scenes'))).docs)await vaciar('scenes/'+e.id+'/tokens',id);
+    for(const parte of ['players','pregens','folders','library','chat','scenes','pdf'])await vaciar(parte,id);
     await deleteDoc(doc(db,'worlds',id));estado('Mundo borrado.');
   }catch(e){fallo(e)}
 }
@@ -500,23 +734,14 @@ async function panel(mundo){
     if(!confirm('Se reemplaza todo lo que tiene '+x.name+' en su ficha. ¿Seguir?'))return;
     try{cola.olvidar(de(x.ruta));await updateDoc(de(x.ruta),{values:origen?origen.values||{}:{}})}catch(e){fallo(e)}
   };
-  const cerrar=()=>$('menu').hidden=true;
-  addEventListener('pointerdown',e=>{if(!$('menu').contains(e.target))cerrar()});
-  addEventListener('keydown',e=>{if(e.key==='Escape')cerrar()});
   function menu(ruta,px,py){
-    const x=buscar(ruta),m=$('menu');
-    const item=(texto,accion)=>{const b=document.createElement('button');b.textContent=texto;b.onclick=()=>{cerrar();accion()};return b};
-    const titulo=t=>{const el=document.createElement('small');el.textContent=t;return el};
-    m.replaceChildren(titulo(x.name),...(x.pregen?[]:[
-      item('Copiar enlace de recuperación',()=>recuperar(buscar(ruta))),
-      titulo('Cambiar su ficha por'),
-      item('Ficha en blanco',()=>asignar(buscar(ruta))),
-      ...pregens.map(p=>item('★ '+p.name,()=>asignar(buscar(ruta),p))),
-      titulo('')
-    ]),item('Eliminar',()=>eliminar(buscar(ruta))));
-    m.hidden=false;
-    m.style.left=Math.max(4,Math.min(px,innerWidth-m.offsetWidth-4))+'px';
-    m.style.top=Math.max(4,Math.min(py,innerHeight-m.offsetHeight-4))+'px';
+    const x=buscar(ruta);
+    abrirMenu(px,py,[x.name,...(x.pregen?[]:[
+      ['Copiar enlace de recuperación',()=>recuperar(buscar(ruta))],
+      'Cambiar su ficha por',
+      ['Ficha en blanco',()=>asignar(buscar(ruta))],
+      ...pregens.map(p=>['★ '+p.name,()=>asignar(buscar(ruta),p)]),
+      ' ']),['Eliminar',()=>eliminar(buscar(ruta))]]);
   }
   $('nuevoPj').onclick=async()=>{
     const name=(prompt('Nombre del personaje:')||'').trim().slice(0,40);if(!name)return;
