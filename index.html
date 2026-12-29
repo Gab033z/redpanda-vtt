@@ -60,7 +60,8 @@ select{font:inherit}
 .enmesa>#escena:not([hidden]){display:flex;flex-direction:column}
 #tablero{flex:1;min-height:200px;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
 #mapa{position:relative;flex:none}#mapa>*{position:absolute;inset:0}#fondo{width:100%;height:100%}
-#rejilla{pointer-events:none}#tokens{pointer-events:none}
+#rejilla{pointer-events:none}#regla{width:100%;height:100%;pointer-events:none;overflow:visible}
+#regla text{font:bold 16px system-ui;fill:#fff;stroke:#000;stroke-width:4px;paint-order:stroke;text-anchor:middle}#tokens{pointer-events:none}
 .token{position:absolute;transform:translate(-50%,-50%);aspect-ratio:1;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .token img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 2px 3px #000b)}
 .token.oculto{opacity:.4}.token.sel{outline:2px dashed #ffb26b}
@@ -88,7 +89,7 @@ select{font:inherit}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v1.1</small>
+<small>v1.2</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -136,11 +137,12 @@ select{font:inherit}
       <label>Casillas a lo ancho <input id="gCols" type="range" min="5" max="60" value="20"> <input id="gNum" type="number" min="2" max="200" step="0.1" value="20" style="width:5em"></label>
       <label>Opacidad <input id="gOp" type="range" min="0.1" max="1" step="0.05" value="0.6"></label>
       <label><input id="gIman" type="checkbox"> 🧲 Imán</label>
+      <label>Regla <select id="gMedida"><option value="">Diagonal cuenta 1</option><option value="recta">Línea recta</option></select></label>
       <label>Mover ↔ <input id="gX" type="range" min="0" max="1" step="0.02" value="0"></label>
       <label>Mover ↕ <input id="gY" type="range" min="0" max="1" step="0.02" value="0"></label>
     </details>
   </div>
-  <div id="tablero" hidden><div id="mapa"><img id="fondo" alt="Escena actual" draggable="false"><div id="rejilla"></div><div id="tokens"></div></div></div>
+  <div id="tablero" hidden><div id="mapa"><img id="fondo" alt="Escena actual" draggable="false"><div id="rejilla"></div><svg id="regla"></svg><div id="tokens"></div></div></div>
   <p id="sinFondo">Todavía no hay ninguna escena.</p>
 </div>
 
@@ -592,6 +594,28 @@ function tablero(esMaster){
     g.style.opacity=rej.a??.6;g.style.backgroundSize=c+'px '+c+'px';g.style.backgroundPosition=rej.x*c+'px '+rej.y*c+'px';
   }
 
+  // pinta las casillas entre el punto de partida y el actual, y cuenta la distancia
+  function medirRuta(x0,y0,x1,y1){
+    const g=$('regla'),ancho=$('mapa').clientWidth,alto=$('mapa').clientHeight,c=ancho/cols();
+    const ox=(rej?.x||0),oy=(rej?.y||0);
+    const celda=(v,largo,off)=>Math.floor(v*largo/c-off+1e-6);
+    let a=celda(x0,ancho,ox),b=celda(y0,alto,oy);const fa=celda(x1,ancho,ox),fb=celda(y1,alto,oy);
+    const dx=Math.abs(fa-a),dy=-Math.abs(fb-b),sx=a<fa?1:-1,sy=b<fb?1:-1;let err=dx+dy;
+    const nodo=(tipo,atr)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tipo);for(const k in atr)n.setAttribute(k,atr[k]);return n};
+    const partes=[];
+    for(let i=0;i<600;i++){
+      partes.push(nodo('rect',{x:(a+ox)*c,y:(b+oy)*c,width:c,height:c,fill:'#fff','fill-opacity':.16}));
+      if(a===fa&&b===fb)break;
+      const e2=2*err;if(e2>=dy){err+=dy;a+=sx}if(e2<=dx){err+=dx;b+=sy}
+    }
+    partes.push(nodo('line',{x1:x0*ancho,y1:y0*alto,x2:x1*ancho,y2:y1*alto,stroke:'#fff','stroke-opacity':.6,'stroke-width':2,'stroke-dasharray':'6 4'}));
+    const n=rej?.medida==='recta'?Math.round(Math.hypot((x1-x0)*ancho,(y1-y0)*alto)/c*10)/10:Math.max(dx,-dy);
+    const t=nodo('text',{x:x1*ancho,y:Math.max(16,y1*alto-c*.7)});t.textContent=n+(n===1?' casilla':' casillas');partes.push(t);
+    g.replaceChildren(...partes);
+  }
+
+  // última posición dibujada de cada token, para animar los movimientos
+  const previas=new Map();
   function pintarTokens(){
     $('tokens').replaceChildren(...lista.map(t=>{
       const suyo=t.tipo==='players'&&t.sheet===mia;
@@ -614,6 +638,8 @@ function tablero(esMaster){
           a.onpointerdown=e=>{e.stopPropagation();estirar(e,d,t,sx,sy)};d.append(a);
         }
       }
+      const antes=previas.get(t.id);previas.set(t.id,{x:t.x,y:t.y});
+      if(antes&&(antes.x!==t.x||antes.y!==t.y))d.animate([{left:antes.x*100+'%',top:antes.y*100+'%'},{left:t.x*100+'%',top:t.y*100+'%'}],{duration:450,easing:'ease-in-out'});
       return d;
     }));
   }
@@ -648,25 +674,26 @@ function tablero(esMaster){
       if(!movido&&Math.hypot(ev.clientX-x0,ev.clientY-y0)<5)return;movido=true;
       x=Math.min(1,Math.max(0,t.x+(ev.clientX-x0)/caja.width));y=Math.min(1,Math.max(0,t.y+(ev.clientY-y0)/caja.height));
       d.style.left=x*100+'%';d.style.top=y*100+'%';
+      const m=medidas(t);medirRuta(t.x,t.y,...imantar(x,y,m.w,m.h));
     };
     const fin=ev=>{
       removeEventListener('pointermove',paso);removeEventListener('pointerup',fin);removeEventListener('pointercancel',fin);
-      moviendo=null;
-      if(movido){const m=medidas(t);[x,y]=imantar(x,y,m.w,m.h);t.x=x;t.y=y;d.style.left=x*100+'%';d.style.top=y*100+'%';updateDoc(tok(sid,t.id),{x,y}).catch(fallo)}
+      moviendo=null;$('regla').replaceChildren();
+      if(movido){const m=medidas(t);[x,y]=imantar(x,y,m.w,m.h);t.x=x;t.y=y;previas.set(t.id,{x,y});d.style.left=x*100+'%';d.style.top=y*100+'%';updateDoc(tok(sid,t.id),{x,y}).catch(fallo)}
       else if(t.tipo&&ev.type==='pointerup')alTocar(t.tipo,t.sheet);
     };
     addEventListener('pointermove',paso);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
   }
 
   // controles de cuadrícula (solo máster)
-  const leer=()=>({on:$('gVer').checked,color:$('gColor').value,a:Number($('gOp').value),iman:$('gIman').checked,cols:Math.min(200,Math.max(2,Number($('gNum').value)||20)),x:Number($('gX').value),y:Number($('gY').value)});
+  const leer=()=>({on:$('gVer').checked,color:$('gColor').value,a:Number($('gOp').value),iman:$('gIman').checked,medida:$('gMedida').value,cols:Math.min(200,Math.max(2,Number($('gNum').value)||20)),x:Number($('gX').value),y:Number($('gY').value)});
   const guardarRejilla=()=>{
     clearTimeout(reloj);if(!pendiente)return;const [sid,g]=pendiente;pendiente=null;
     updateDoc(doc(db,'worlds',sala),new FieldPath('grid',sid),g).catch(fallo);
   };
-  if(esMaster)for(const id of ['gVer','gColor','gCols','gNum','gOp','gIman','gX','gY'])$(id).oninput=()=>{
+  if(esMaster)for(const id of ['gVer','gColor','gCols','gNum','gOp','gIman','gMedida','gX','gY'])$(id).oninput=()=>{
     if(!escena)return estado('Primero mostrá una escena.');
-    if(id!=='gVer'&&id!=='gIman')$('gVer').checked=true;
+    if(!['gVer','gIman','gMedida'].includes(id))$('gVer').checked=true;
     if(id==='gCols')$('gNum').value=$('gCols').value;
     if(id==='gNum'){if(!(Number($('gNum').value)>=2))return;$('gCols').value=$('gNum').value}
     rej=leer();pintarRejilla();pintarTokens();
@@ -696,12 +723,12 @@ function tablero(esMaster){
       const t=lista.find(t=>t.tipo===tipo&&t.sheet===id);
       if(t)updateDoc(tok(escena,t.id),{data}).catch(e=>console.error(e));
     },
-    quitar(){guardarRejilla();sel=null;dejar?.();dejar=null;escena='';lista=[];pintarTokens()},
+    quitar(){guardarRejilla();sel=null;previas.clear();$('regla').replaceChildren();dejar?.();dejar=null;escena='';lista=[];pintarTokens()},
     rejilla(sid,g){
       if(pendiente&&pendiente[0]===sid)return;
       rej=g||null;pintarRejilla();if(!moviendo)pintarTokens();
       const v=g||{on:false,color:'#ffffff',cols:20,x:0,y:0};
-      $('gVer').checked=v.on;$('gColor').value=v.color;if($('hex')!==document.activeElement&&aHex()!==v.color)leerColor(v.color);verColor(v.color,$('hex')!==document.activeElement);$('gCols').value=v.cols;$('gNum').value=v.cols;$('gOp').value=v.a??.6;$('gIman').checked=!!v.iman;$('gX').value=v.x;$('gY').value=v.y;
+      $('gVer').checked=v.on;$('gColor').value=v.color;if($('hex')!==document.activeElement&&aHex()!==v.color)leerColor(v.color);verColor(v.color,$('hex')!==document.activeElement);$('gCols').value=v.cols;$('gNum').value=v.cols;$('gOp').value=v.a??.6;$('gIman').checked=!!v.iman;$('gMedida').value=v.medida||'';$('gX').value=v.x;$('gY').value=v.y;
     },
     poner(sid,src){
       escena=sid;img.src=src;medir();
