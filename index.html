@@ -82,10 +82,13 @@ select{font:inherit}
 #tono{width:100%;-webkit-appearance:none;appearance:none;height:14px;border-radius:7px;background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
 #tono::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;border:2px solid #000}
 #hex{width:7em;padding:4px 8px}
+.token.propio{pointer-events:auto;cursor:grab;touch-action:none}
+#jugadores button img,#retrato img{width:24px;height:24px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-right:6px;pointer-events:none}
+#jugadores button{touch-action:manipulation}@media(min-width:1000px){#jugadores button{touch-action:none}}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v1.0.2</small>
+<small>v1.1</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -145,6 +148,7 @@ select{font:inherit}
 <div id="barra">
   <div id="jugadores"></div>
   <button id="nuevoPj" title="Nuevo personaje pregenerado" hidden>+</button>
+  <button id="retrato" hidden>🖼 Mi retrato</button><input id="archivoRetrato" type="file" accept="image/*" hidden>
   <button id="aparte" title="Sacar la ficha a otra ventana" aria-label="Sacar la ficha a otra ventana" hidden>↗</button>
 </div>
 <main id="hojas"></main>
@@ -388,7 +392,7 @@ function mesa(uid,nombre,color,ficha){
       const src=imagenes.get(id);$('tablero').hidden=!src;$('sinFondo').hidden=!!src;if(src)mapa.poner(id,src);
     }catch(e){fallo(e)}
   },fallo);
-  if(!esMaster)return;
+  if(!esMaster)return mapa;
 
   $('controles').hidden=false;$('limpiar').hidden=false;$('imagenChat').hidden=false;
   $('foto').onchange=async e=>{
@@ -459,6 +463,7 @@ function mesa(uid,nombre,color,ficha){
     e.target.value='';
   };
   biblioteca(mapa);
+  return mapa;
 }
 
 /* ---------- menú contextual ---------- */
@@ -507,11 +512,53 @@ $('sv').onpointermove=e=>{if($('sv').hasPointerCapture(e.pointerId))enCuadro(e)}
 $('tono').oninput=()=>{H=Number($('tono').value);elegirColor(aHex())};
 $('hex').oninput=()=>{const c=leerColor($('hex').value);if(c)elegirColor(c,false)};
 
+/* ---------- retratos ---------- */
+const fotosRetrato=new Map();
+function urlRetrato(img){
+  const bytes=img.toUint8Array(),clave=bytes.length+':'+bytes.slice(-24).join(',');
+  if(!fotosRetrato.has(clave))fotosRetrato.set(clave,URL.createObjectURL(new Blob([bytes],{type:'image/webp'})));
+  return fotosRetrato.get(clave);
+}
+const aBytes=async blob=>Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer()));
+// sin retrato: círculo con el color y la inicial
+async function inicial(nombre,color){
+  const c=document.createElement('canvas');c.width=c.height=200;const g=c.getContext('2d');
+  g.fillStyle=color||'#ffd54f';g.beginPath();g.arc(100,100,92,0,7);g.fill();g.lineWidth=10;g.strokeStyle='#17171b';g.stroke();
+  g.fillStyle='#17171b';g.font='bold 104px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText([...nombre][0].toUpperCase(),100,108);
+  return aBytes(await new Promise(ok=>c.toBlob(ok,'image/webp',.9)));
+}
+function pedirRetrato(alElegir){
+  const entrada=$('archivoRetrato');
+  entrada.onchange=async()=>{
+    const a=entrada.files[0];entrada.value='';if(!a)return;
+    try{estado('Guardando retrato…');await alElegir(await aBytes(await comprimir(a,300,40000,'image/webp')));estado('Retrato guardado.')}catch(e){fallo(e)}
+  };
+  entrada.click();
+}
+// arrastrar algo hasta el mapa; devuelve una función que dice si hubo arrastre
+function haciaElMapa(e,src,alSoltar){
+  if(e.button)return()=>false;
+  const x0=e.clientX,y0=e.clientY;let sombra=null,hubo=false;
+  const paso=ev=>{
+    if(!sombra){
+      if(Math.hypot(ev.clientX-x0,ev.clientY-y0)<8)return;
+      hubo=true;sombra=document.createElement('img');if(src)sombra.src=src;sombra.alt='•';sombra.className='fantasma';document.body.append(sombra);
+    }
+    sombra.style.left=ev.clientX+'px';sombra.style.top=ev.clientY+'px';
+  };
+  const fin=ev=>{
+    removeEventListener('pointermove',paso);removeEventListener('pointerup',fin);removeEventListener('pointercancel',fin);
+    sombra?.remove();
+    if(sombra&&ev.type==='pointerup'&&document.elementFromPoint(ev.clientX,ev.clientY)?.closest('#mapa'))alSoltar(ev.clientX,ev.clientY);
+  };
+  addEventListener('pointermove',paso);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
+  return()=>hubo;
+}
+
 /* ---------- tablero: mapa, cuadrícula y tokens ---------- */
 function tablero(esMaster){
   const img=$('fondo');
-  let escena='',rej=null,dejar=null,lista=[],moviendo=null,reloj,pendiente=null;
-  const urls=new Map();
+  let mia='',alTocar=()=>{},escena='',rej=null,dejar=null,lista=[],moviendo=null,reloj,pendiente=null;
   const tok=(sid,id)=>doc(db,'worlds',sala,'scenes',sid,'tokens',id);
   let sel=null;
   const cols=()=>rej?.cols||15;
@@ -547,15 +594,16 @@ function tablero(esMaster){
 
   function pintarTokens(){
     $('tokens').replaceChildren(...lista.map(t=>{
-      if(!urls.has(t.id))urls.set(t.id,URL.createObjectURL(new Blob([t.data.toUint8Array()],{type:'image/webp'})));
+      const suyo=t.tipo==='players'&&t.sheet===mia;
       const d=document.createElement('div'),i=document.createElement('img');
-      const {w,h}=medidas(t);d.className='token'+(t.hidden?' oculto':'')+(t.id===sel?' sel':'');d.title=t.name;i.src=urls.get(t.id);i.alt=t.name;d.append(i);
+      const {w,h}=medidas(t);d.className='token'+(t.hidden?' oculto':'')+(t.id===sel?' sel':'')+(suyo?' propio':'');
+      if(suyo&&!esMaster)d.onpointerdown=e=>mover(e,d,t);d.title=t.name;i.src=urlRetrato(t.data);i.alt=t.name;d.append(i);
       Object.assign(d.style,{left:t.x*100+'%',top:t.y*100+'%',width:w/cols()*100+'%',aspectRatio:w+'/'+h});
       if(esMaster){
         d.onpointerdown=e=>mover(e,d,t);
         d.oncontextmenu=e=>{
           e.preventDefault();const sid=escena,cambiar=c=>updateDoc(tok(sid,t.id),c).catch(fallo);
-          abrirMenu(e.clientX,e.clientY,[t.name,
+          abrirMenu(e.clientX,e.clientY,[t.name,...(t.tipo?[['Abrir su ficha',()=>alTocar(t.tipo,t.sheet)]]:[]),
             ['Transformar',()=>{sel=t.id;pintarTokens();estado('Arrastrá una esquina. Tocá afuera para terminar.')}],
             [t.hidden?'Mostrar a los jugadores':'Ocultar a los jugadores',()=>cambiar({hidden:!t.hidden})],
             ['Quitar de la escena',()=>deleteDoc(tok(sid,t.id)).catch(fallo)]]);
@@ -601,10 +649,11 @@ function tablero(esMaster){
       x=Math.min(1,Math.max(0,t.x+(ev.clientX-x0)/caja.width));y=Math.min(1,Math.max(0,t.y+(ev.clientY-y0)/caja.height));
       d.style.left=x*100+'%';d.style.top=y*100+'%';
     };
-    const fin=()=>{
+    const fin=ev=>{
       removeEventListener('pointermove',paso);removeEventListener('pointerup',fin);removeEventListener('pointercancel',fin);
       moviendo=null;
       if(movido){const m=medidas(t);[x,y]=imantar(x,y,m.w,m.h);t.x=x;t.y=y;d.style.left=x*100+'%';d.style.top=y*100+'%';updateDoc(tok(sid,t.id),{x,y}).catch(fallo)}
+      else if(t.tipo&&ev.type==='pointerup')alTocar(t.tipo,t.sheet);
     };
     addEventListener('pointermove',paso);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
   }
@@ -624,7 +673,29 @@ function tablero(esMaster){
     pendiente=[escena,rej];clearTimeout(reloj);reloj=setTimeout(guardarRejilla,400);
   };
 
+  const punto=(clientX,clientY)=>{
+    let x=.5,y=.5;
+    if(clientX!==undefined){const c=$('mapa').getBoundingClientRect();x=(clientX-c.left)/c.width;y=(clientY-c.top)/c.height}
+    return imantar(x,y,1,1);
+  };
   return{
+    dueno(id){mia=id;pintarTokens()},
+    set alTocar(f){alTocar=f},
+    // un personaje tiene un solo token por escena: ponerlo de nuevo lo mueve
+    async personaje(x,clientX,clientY){
+      if(!escena)return estado('Primero mostrá una escena.');
+      const [px,py]=punto(clientX,clientY),sid=escena,ref=tok(sid,x.tipo+'_'+x.id),ya=lista.find(t=>t.id===ref.id);
+      try{
+        await setDoc(ref,{name:x.name,tipo:x.tipo,sheet:x.id,data:x.img||await inicial(x.name,x.color),x:px,y:py,wc:ya?.wc||1,hc:ya?.hc||1,hidden:false});
+        estado(x.name+' puesto en la escena.');
+      }catch(e){fallo(e)}
+    },
+    // actualiza la imagen del token si está en la escena actual
+    async borrar(tipo,id){const t=lista.find(t=>t.tipo===tipo&&t.sheet===id);if(t)await deleteDoc(tok(escena,t.id))},
+    retrato(tipo,id,data){
+      const t=lista.find(t=>t.tipo===tipo&&t.sheet===id);
+      if(t)updateDoc(tok(escena,t.id),{data}).catch(e=>console.error(e));
+    },
     quitar(){guardarRejilla();sel=null;dejar?.();dejar=null;escena='';lista=[];pintarTokens()},
     rejilla(sid,g){
       if(pendiente&&pendiente[0]===sid)return;
@@ -802,7 +873,7 @@ async function panel(mundo){
   $('invitar').hidden=solo;
   $('invitar').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>estado('Invitación copiada. Pegásela a tus jugadores.'),()=>prompt('Copiá este enlace:',location.href));
   estado('Cargando la ficha…');
-  if(!solo)mesa(auth.currentUser.uid,null);
+  const mapa=solo?null:mesa(auth.currentUser.uid,null);
   let jugadores=[],pregens=[],elegido=new URLSearchParams(location.search).get('ver');
   const de=ruta=>doc(db,'worlds',sala,...ruta.split('/'));
   const buscar=ruta=>[...jugadores,...pregens].find(x=>x.ruta===ruta);
@@ -812,13 +883,18 @@ async function panel(mundo){
   $('hojas').hidden=true;$('nuevoPj').hidden=solo;
   const eliminar=async x=>{
     if(!confirm('¿Eliminar «'+x.name+'»? Su ficha se borra y no se puede recuperar.'))return;
-    try{cola.olvidar(de(x.ruta));await deleteDoc(de(x.ruta))}catch(e){fallo(e)}
+    try{cola.olvidar(de(x.ruta));await deleteDoc(de(x.ruta));await mapa?.borrar(x.pregen?'pregens':'players',x.id)}catch(e){fallo(e)}
   };
+  const ficha=x=>({...x,tipo:x.pregen?'pregens':'players'});
+  if(mapa)mapa.alTocar=(tipo,id)=>{if(buscar(tipo+'/'+id)){elegido=tipo+'/'+id;ver('ficha');mostrar()}};
   const mostrar=()=>{
     $('jugadores').replaceChildren(...[...jugadores,...pregens].map(x=>{
       const b=document.createElement('button');b.textContent=(x.pregen?'★ ':'')+x.name;
+      if(x.img){const i=document.createElement('img');i.src=urlRetrato(x.img);i.alt='';b.prepend(i)}
       b.style.borderLeft='8px solid '+(x.color||'transparent');if(x.ruta===elegido)b.className='activo';
-      b.onclick=()=>{elegido=x.ruta;mostrar()};
+      let arrastrado=()=>false;
+      b.onpointerdown=e=>{arrastrado=mapa&&ancha.matches?haciaElMapa(e,x.img&&urlRetrato(x.img),(cx,cy)=>mapa.personaje(ficha(x),cx,cy)):()=>false};
+      b.onclick=()=>{if(!arrastrado()){elegido=x.ruta;mostrar()}};
       b.oncontextmenu=e=>{e.preventDefault();if(!solo){elegido=x.ruta;mostrar();menu(x.ruta,e.clientX,e.clientY)}};
       return b;
     }));
@@ -830,11 +906,15 @@ async function panel(mundo){
   };
   const asignar=async(x,origen)=>{
     if(!confirm('Se reemplaza todo lo que tiene '+x.name+' en su ficha. ¿Seguir?'))return;
-    try{cola.olvidar(de(x.ruta));await updateDoc(de(x.ruta),{values:origen?origen.values||{}:{}})}catch(e){fallo(e)}
+    try{cola.olvidar(de(x.ruta));await updateDoc(de(x.ruta),{values:origen?origen.values||{}:{},...(origen?.img?{img:origen.img}:{})});
+      if(origen?.img)mapa?.retrato('players',x.id,origen.img)}catch(e){fallo(e)}
   };
   function menu(ruta,px,py){
     const x=buscar(ruta);
-    abrirMenu(px,py,[x.name,...(x.pregen?[]:[
+    abrirMenu(px,py,[x.name,
+      ...(mapa?[['Poner su token en la escena',()=>{mapa.personaje(ficha(buscar(ruta)));if(!ancha.matches)ver('escena')}]]:[]),
+      ['Elegir retrato…',()=>pedirRetrato(async img=>{await updateDoc(de(ruta),{img});mapa?.retrato(...ruta.split('/'),img)})],
+      ...(x.pregen?[]:[
       ['Copiar enlace de recuperación',()=>recuperar(buscar(ruta))],
       'Cambiar su ficha por',
       ['Ficha en blanco',()=>asignar(buscar(ruta))],
@@ -882,7 +962,15 @@ async function jugar(mundo,uid){
   const abrir=async datos=>{
     $('entrar').hidden=true;valores=datos.values||{};estado('Cargando tu ficha…');
     const cola=guardador(()=>estado(datos.name+': todo guardado.'));
-    if(!solo)mesa(uid,datos.name,datos.color,ref);
+    const mapa=solo?null:mesa(uid,datos.name,datos.color,ref);
+    let img=datos.img;
+    const verRetrato=()=>{
+      const b=$('retrato');b.textContent='Mi retrato';
+      const i=document.createElement(img?'img':'span');if(img){i.src=urlRetrato(img);i.alt=''}else i.textContent='🖼 ';b.prepend(i);
+    };
+    verRetrato();$('retrato').hidden=false;
+    $('retrato').onclick=()=>pedirRetrato(async nuevo=>{await updateDoc(ref,{img:nuevo});img=nuevo;verRetrato();mapa?.retrato('players',ref.id,nuevo)});
+    if(mapa){mapa.dueno(ref.id);mapa.alTocar=()=>ver('ficha')}
     fichaAparte(()=>({}));
     await dibujar(await leerPdf(mundo.parts),(k,v)=>cola.poner(ref,k,v));
     estado(datos.name+': tu ficha se guarda sola.');
@@ -891,6 +979,7 @@ async function jugar(mundo,uid){
       const nuevos={...s.data().values,...cola.de(ref)};
       const cambio=Object.keys(nuevos).some(k=>nuevos[k]!==valores[k]);
       valores=nuevos;pintar();
+      if(s.data().img){img=s.data().img;verRetrato()}
       if(cambio)estado('Tu máster cambió algo en tu ficha.');
     },e=>e.code==='permission-denied'?estado('Tu ficha se pasó a otro dispositivo.'):fallo(e));
   };
@@ -909,7 +998,8 @@ async function jugar(mundo,uid){
     const name=$('nombre').value.trim();if(!name)return estado('Escribí tu nombre.');
     $('unirse').disabled=true;
     try{
-      const datos={name,color:miColor,values:pregens.find(p=>p.id===$('personaje').value)?.values||{}};
+      const pj=pregens.find(p=>p.id===$('personaje').value);
+      const datos={name,color:miColor,values:pj?.values||{},...(pj?.img?{img:pj.img}:{})};
       await setDoc(ref,datos);await abrir(datos);
     }catch(e){fallo(e);$('unirse').disabled=false}
   };
