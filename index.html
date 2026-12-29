@@ -50,10 +50,13 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 #visor{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
 #visor img{max-width:96%;max-height:96%}
 #mensajes p{white-space:pre-wrap}
+.acciones{display:flex;gap:6px;flex-wrap:wrap;padding:6px 16px 0}
+select{font:inherit}
+#entrar select{padding:8px}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v0.8.1</small>
+<small>v0.9</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -80,6 +83,7 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
   <p><input id="nombre" type="text" placeholder="Tu nombre" maxlength="40"></p>
   <p>Tu color:</p>
   <div id="coloresEntrada" class="colores"></div>
+  <p id="elegirPj" hidden>Tu personaje:<br><select id="personaje"></select></p>
   <button id="unirse">Entrar</button>
 </section>
 
@@ -96,7 +100,13 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 
 <div id="ficha" hidden>
 <div id="jugadores"></div>
-<p id="opciones" style="padding:0 16px" hidden><button id="recuperar">Copiar enlace de recuperación</button></p>
+<div id="nuevos" style="padding:6px 16px 0" hidden><button id="nuevoPj">+ Personaje pregenerado</button></div>
+<div id="opciones" class="acciones" hidden>
+  <button id="recuperar">Copiar enlace de recuperación</button>
+  <select id="asignar"></select>
+  <button id="eliminar">Eliminar</button>
+</div>
+<div class="acciones"><button id="aparte" hidden>↗ Abrir ficha en otra pestaña</button></div>
 <main id="hojas"></main>
 </div>
 
@@ -120,6 +130,7 @@ const app=initializeApp({apiKey:"AIzaSyD7myOXRtu5gnpQM24w6xq8DBhowxMPsjc",authDo
 const auth=getAuth(app),db=getFirestore(app);
 const $=id=>document.getElementById(id);
 const sala=new URLSearchParams(location.search).get('mundo');
+const solo=new URLSearchParams(location.search).has('solo');
 const estado=t=>$('estado').textContent=t;
 const fallo=e=>{console.error(e);estado('Algo falló: '+(e.code||e.message))};
 let valores={},anchoFicha=0;
@@ -194,6 +205,7 @@ function guardador(alGuardar){
       if(!pendientes.has(ref.path))pendientes.set(ref.path,{ref,cambios:new Map()});
       pendientes.get(ref.path).cambios.set(k,v);clearTimeout(reloj);reloj=setTimeout(enviar,500);
     },
+    olvidar:ref=>pendientes.delete(ref.path),
     de:ref=>Object.fromEntries(pendientes.get(ref.path)?.cambios||[])
   };
 }
@@ -389,7 +401,7 @@ async function borrarMundo(id,nombre){
   if(!confirm('¿Borrar el mundo «'+nombre+'»? Se pierden sus fichas, fondos y chat. No se puede deshacer.'))return;
   try{
     estado('Borrando…');
-    for(const parte of ['players','chat','scenes','pdf'])await vaciar(parte,id);
+    for(const parte of ['players','pregens','chat','scenes','pdf'])await vaciar(parte,id);
     await deleteDoc(doc(db,'worlds',id));estado('Mundo borrado.');
   }catch(e){fallo(e)}
 }
@@ -423,36 +435,75 @@ $('crear').onclick=async()=>{
   }catch(e){fallo(e);$('crear').disabled=false}
 };
 
+/* ---------- ficha en otra pestaña ---------- */
+function fichaAparte(extra){
+  $('aparte').hidden=solo;
+  $('aparte').onclick=()=>{
+    const p=new URLSearchParams({mundo:sala,solo:1,...extra()});
+    open(location.pathname+'?'+p,'_blank');
+  };
+  if(solo)$('ficha').hidden=false;
+}
+
 /* ---------- máster: panel ---------- */
 async function panel(mundo){
-  $('invitar').hidden=false;
+  $('invitar').hidden=solo;
   $('invitar').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>estado('Invitación copiada. Pegásela a tus jugadores.'),()=>prompt('Copiá este enlace:',location.href));
   estado('Cargando la ficha…');
-  mesa(auth.currentUser.uid,null);
-  let jugadores=[],elegido=null;
-  const de=id=>doc(db,'worlds',sala,'players',id);
+  if(!solo)mesa(auth.currentUser.uid,null);
+  let jugadores=[],pregens=[],elegido=new URLSearchParams(location.search).get('ver');
+  const de=ruta=>doc(db,'worlds',sala,...ruta.split('/'));
+  const buscar=ruta=>[...jugadores,...pregens].find(x=>x.ruta===ruta);
   const cola=guardador(()=>estado('Cambios guardados.'));
-  await dibujar(await leerPdf(mundo.parts),(k,v)=>{if(elegido)cola.poner(de(elegido),k,v)});
-  $('hojas').hidden=true;
+  fichaAparte(()=>elegido?{ver:elegido}:{});
+  await dibujar(await leerPdf(mundo.parts),(k,v)=>{if(buscar(elegido))cola.poner(de(elegido),k,v)});
+  $('hojas').hidden=true;$('nuevos').hidden=solo;
+  const eliminar=async x=>{
+    if(!confirm('¿Eliminar «'+x.name+'»? Su ficha se borra y no se puede recuperar.'))return;
+    try{cola.olvidar(de(x.ruta));await deleteDoc(de(x.ruta))}catch(e){fallo(e)}
+  };
   const mostrar=()=>{
-    $('jugadores').replaceChildren(...jugadores.map(j=>{
-      const b=document.createElement('button');b.textContent=j.name;b.style.borderLeft='8px solid '+(j.color||'transparent');if(j.id===elegido)b.className='activo';
-      b.onclick=()=>{elegido=j.id;mostrar()};return b;
+    $('jugadores').replaceChildren(...[...jugadores,...pregens].map(x=>{
+      const b=document.createElement('button');b.textContent=(x.pregen?'★ ':'')+x.name;
+      b.style.borderLeft='8px solid '+(x.color||'transparent');if(x.ruta===elegido)b.className='activo';
+      b.onclick=()=>{elegido=x.ruta;mostrar()};
+      b.oncontextmenu=e=>{e.preventDefault();eliminar(x)};
+      return b;
     }));
-    const j=jugadores.find(j=>j.id===elegido);
-    $('opciones').hidden=!j;
-    $('hojas').hidden=!j;
-    if(j){valores={...j.values,...cola.de(de(j.id))};pintar();estado('Ficha de '+j.name+': podés verla y editarla.')}
-    else estado(jugadores.length?'Tocá un nombre para ver su ficha.':'Esperando jugadores. Usá «Copiar invitación».');
+    const x=buscar(elegido);
+    $('opciones').hidden=!x||solo;
+    $('hojas').hidden=!x;
+    if(!x){estado(jugadores.length||pregens.length?'Tocá un nombre para ver su ficha.':'Esperando jugadores. Usá «Copiar invitación».');return}
+    $('recuperar').hidden=$('asignar').hidden=!!x.pregen;
+    $('asignar').replaceChildren(new Option('Cambiar su ficha por…',''),new Option('Ficha en blanco','blanco'),...pregens.map(p=>new Option('★ '+p.name,p.id)));
+    valores={...x.values,...cola.de(de(x.ruta))};pintar();
+    estado((x.pregen?'Personaje ':'Ficha de ')+x.name+': podés verla y editarla.');
+  };
+  $('asignar').onchange=async()=>{
+    const x=buscar(elegido),cual=$('asignar').value;$('asignar').value='';
+    if(!x||!cual)return;
+    const origen=pregens.find(p=>p.id===cual);
+    if(!confirm('Se reemplaza todo lo que tiene '+x.name+' en su ficha. ¿Seguir?'))return;
+    try{cola.olvidar(de(x.ruta));await updateDoc(de(x.ruta),{values:origen?origen.values||{}:{}})}catch(e){fallo(e)}
+  };
+  $('eliminar').onclick=()=>{const x=buscar(elegido);if(x)eliminar(x)};
+  $('nuevoPj').onclick=async()=>{
+    const name=(prompt('Nombre del personaje:')||'').trim().slice(0,40);if(!name)return;
+    try{
+      const ref=doc(collection(db,'worlds',sala,'pregens'));
+      elegido='pregens/'+ref.id;await setDoc(ref,{name,values:{}});mostrar();
+    }catch(e){fallo(e)}
   };
   $('recuperar').onclick=()=>{
-    const j=jugadores.find(j=>j.id===elegido),codigo=crypto.randomUUID();
+    const j=buscar(elegido),codigo=crypto.randomUUID();
     const enlace=location.origin+location.pathname+'?'+new URLSearchParams({mundo:sala,ficha:j.id,codigo});
     const aMano=()=>prompt('Copiá este enlace:',enlace);
     navigator.clipboard.writeText(enlace).then(()=>estado('Enlace de '+j.name+' copiado. Sirve una sola vez.'),aMano);
-    updateDoc(doc(db,'worlds',sala,'players',j.id),{code:codigo}).catch(fallo);
+    updateDoc(de(j.ruta),{code:codigo}).catch(fallo);
   };
-  onSnapshot(collection(db,'worlds',sala,'players'),s=>{jugadores=s.docs.map(d=>({id:d.id,...d.data()}));mostrar()},fallo);
+  const lista=(s,tipo)=>s.docs.map(d=>({...d.data(),id:d.id,ruta:tipo+'/'+d.id,pregen:tipo==='pregens'}));
+  onSnapshot(collection(db,'worlds',sala,'players'),s=>{jugadores=lista(s,'players');mostrar()},fallo);
+  onSnapshot(collection(db,'worlds',sala,'pregens'),s=>{pregens=lista(s,'pregens');mostrar()},fallo);
 }
 
 /* ---------- jugador ---------- */
@@ -477,11 +528,12 @@ async function jugar(mundo,uid){
   const abrir=async datos=>{
     $('entrar').hidden=true;valores=datos.values||{};estado('Cargando tu ficha…');
     const cola=guardador(()=>estado(datos.name+': todo guardado.'));
-    mesa(uid,datos.name,datos.color,ref);
+    if(!solo)mesa(uid,datos.name,datos.color,ref);
+    fichaAparte(()=>({}));
     await dibujar(await leerPdf(mundo.parts),(k,v)=>cola.poner(ref,k,v));
     estado(datos.name+': tu ficha se guarda sola.');
     onSnapshot(ref,s=>{
-      if(!s.exists())return;
+      if(!s.exists()){cola.olvidar(ref);$('hojas').hidden=true;return estado('Tu máster eliminó tu ficha. Recargá la página para entrar de nuevo.')}
       const nuevos={...s.data().values,...cola.de(ref)};
       const cambio=Object.keys(nuevos).some(k=>nuevos[k]!==valores[k]);
       valores=nuevos;pintar();
@@ -495,10 +547,17 @@ async function jugar(mundo,uid){
   $('entrar').hidden=false;estado('');
   let miColor=COLORES[azar(COLORES.length)-1];
   paleta($('coloresEntrada'),miColor,c=>miColor=c);
+  let pregens=[];
+  try{pregens=(await getDocs(collection(db,'worlds',sala,'pregens'))).docs.map(d=>({...d.data(),id:d.id}))}catch(e){console.error(e)}
+  $('elegirPj').hidden=!pregens.length;
+  $('personaje').replaceChildren(new Option('Hacer mi propio personaje',''),...pregens.map(p=>new Option('★ '+p.name,p.id)));
   $('unirse').onclick=async()=>{
     const name=$('nombre').value.trim();if(!name)return estado('Escribí tu nombre.');
     $('unirse').disabled=true;
-    try{await setDoc(ref,{name,color:miColor,values:{}});await abrir({name,color:miColor,values:{}})}catch(e){fallo(e);$('unirse').disabled=false}
+    try{
+      const datos={name,color:miColor,values:pregens.find(p=>p.id===$('personaje').value)?.values||{}};
+      await setDoc(ref,datos);await abrir(datos);
+    }catch(e){fallo(e);$('unirse').disabled=false}
   };
 }
 
