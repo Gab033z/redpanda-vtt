@@ -11,7 +11,6 @@ section{max-width:520px;margin:16px auto;padding:0 16px}
 button,input[type=text]{font:inherit;padding:8px 12px;border-radius:6px;border:0;cursor:pointer}
 .activo{background:#ffb26b}
 #estado{padding:8px 16px;color:#ffd9b8}
-#jugadores{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px}
 #hojas{overflow-x:auto}
 .pagina{position:relative;margin:12px auto;background:#fff;width:max-content}
 .pagina canvas{display:block}
@@ -50,13 +49,19 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 #visor{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
 #visor img{max-width:96%;max-height:96%}
 #mensajes p{white-space:pre-wrap}
-.acciones{display:flex;gap:6px;flex-wrap:wrap;padding:6px 16px 0}
+#barra{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px;align-items:center}#barra #jugadores{display:contents}#jugadores button{-webkit-user-select:none;user-select:none}
+#aparte{margin-left:auto}
+@media(max-width:999px){#aparte{display:none}}
+#menu{position:fixed;z-index:20;background:#fff;border-radius:8px;box-shadow:0 4px 18px #000a;padding:4px;max-height:80vh;overflow:auto;min-width:200px}
+#menu button{display:block;width:100%;text-align:left;background:none;color:#000}#menu button:hover{background:#ffe0c2}
+#menu small{display:block;color:#666;padding:6px 12px 2px}
+.escena>button:first-child{touch-action:none;cursor:grab}.escena img{pointer-events:none}.escena.arrastrando{opacity:.4}
 select{font:inherit}
 #entrar select{padding:8px}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v0.9</small>
+<small>v0.9.1</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -99,14 +104,12 @@ select{font:inherit}
 </div>
 
 <div id="ficha" hidden>
-<div id="jugadores"></div>
-<div id="nuevos" style="padding:6px 16px 0" hidden><button id="nuevoPj">+ Personaje pregenerado</button></div>
-<div id="opciones" class="acciones" hidden>
-  <button id="recuperar">Copiar enlace de recuperación</button>
-  <select id="asignar"></select>
-  <button id="eliminar">Eliminar</button>
+<div id="barra">
+  <div id="jugadores"></div>
+  <button id="nuevoPj" title="Nuevo personaje pregenerado" hidden>+</button>
+  <button id="aparte" title="Sacar la ficha a otra ventana" aria-label="Sacar la ficha a otra ventana" hidden>↗</button>
 </div>
-<div class="acciones"><button id="aparte" hidden>↗ Abrir ficha en otra pestaña</button></div>
+<div id="menu" role="menu" hidden></div>
 <main id="hojas"></main>
 </div>
 
@@ -116,7 +119,7 @@ select{font:inherit}
   <p id="limpiar" hidden><button type="button" id="borrarChat">Borrar historial</button></p>
   <div id="mensajes"></div>
   <p id="imagenChat" hidden><label class="boton">🖼 Enviar imagen<input id="foto" type="file" accept="image/*" hidden></label></p>
-  <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10, >1d20, <1d20" autocomplete="off"><button>Enviar</button></form>
+  <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
 </div>
 
 <script type="module">
@@ -354,27 +357,44 @@ function mesa(uid,nombre,color,ficha){
   };
   const elegir=id=>updateDoc(base,{scene:id}).catch(fallo);
   const orden=docs=>[...docs].sort((a,b)=>(a.data().order||0)-(b.data().order||0)||a.id.localeCompare(b.id));
+  let arrastrado=false;
+  function arrastrar(e,grupo,lista){
+    if(e.button)return;
+    const x0=e.clientX,y0=e.clientY;arrastrado=false;
+    const mover=ev=>{
+      if(!arrastrado&&Math.hypot(ev.clientX-x0,ev.clientY-y0)<8)return;
+      arrastrado=true;grupo.classList.add('arrastrando');
+      const otro=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.escena');
+      if(!otro||otro===grupo)return;
+      const antes=grupo.compareDocumentPosition(otro)&Node.DOCUMENT_POSITION_PRECEDING;
+      otro[antes?'before':'after'](grupo);
+    };
+    const soltar=async()=>{
+      removeEventListener('pointermove',mover);removeEventListener('pointerup',soltar);removeEventListener('pointercancel',soltar);
+      grupo.classList.remove('arrastrando');
+      if(!arrastrado)return;
+      try{
+        const lote=writeBatch(db);
+        [...$('escenas').querySelectorAll('.escena')].forEach((g,i)=>lote.update(lista.find(d=>d.id===g.dataset.id).ref,{order:i+1}));
+        await lote.commit();
+      }catch(err){fallo(err)}
+    };
+    addEventListener('pointermove',mover);addEventListener('pointerup',soltar);addEventListener('pointercancel',soltar);
+  }
   onSnapshot(collection(db,'worlds',sala,'scenes'),s=>{
     const quitar=document.createElement('button');quitar.textContent='Sin fondo';quitar.onclick=()=>elegir('');
-    $('escenas').replaceChildren(quitar,...orden(s.docs).map((d,pos,lista)=>{
+    $('escenas').replaceChildren(quitar,...orden(s.docs).map((d,_,lista)=>{
       if(!imagenes.has(d.id))imagenes.set(d.id,url(d.data()));
       const b=document.createElement('button'),i=document.createElement('img');
-      i.src=imagenes.get(d.id);i.alt=d.data().name;b.title=d.data().name;b.append(i);b.onclick=()=>elegir(d.id);
+      i.src=imagenes.get(d.id);i.alt=d.data().name;b.title=d.data().name;b.append(i);b.onclick=()=>{if(!arrastrado)elegir(d.id)};
       const x=document.createElement('button'),grupo=document.createElement('div');
       x.textContent='🗑';x.title='Borrar '+d.data().name;grupo.className='escena';
       x.onclick=async()=>{
         if(!confirm('¿Borrar este fondo?'))return;
         try{if(actual===d.id)await updateDoc(base,{scene:''});await deleteDoc(d.ref)}catch(e){fallo(e)}
       };
-      const mover=(paso,texto,titulo)=>{
-        const f=document.createElement('button');f.textContent=texto;f.title=titulo;f.disabled=!lista[pos+paso];
-        f.onclick=async()=>{
-          const nueva=[...lista];[nueva[pos],nueva[pos+paso]]=[nueva[pos+paso],nueva[pos]];
-          try{const lote=writeBatch(db);nueva.forEach((n,i)=>lote.update(n.ref,{order:i+1}));await lote.commit()}catch(e){fallo(e)}
-        };return f;
-      };
-      const fila=document.createElement('div');fila.append(mover(-1,'◀','Mover antes'),x,mover(1,'▶','Mover después'));
-      grupo.append(b,fila);return grupo;
+      grupo.dataset.id=d.id;b.onpointerdown=e=>arrastrar(e,grupo,lista);
+      grupo.append(b,x);return grupo;
     }));
   },fallo);
   $('imagen').onchange=async e=>{
@@ -440,7 +460,7 @@ function fichaAparte(extra){
   $('aparte').hidden=solo;
   $('aparte').onclick=()=>{
     const p=new URLSearchParams({mundo:sala,solo:1,...extra()});
-    open(location.pathname+'?'+p,'_blank');
+    open(location.pathname+'?'+p,'ficha-'+(p.get('ver')||'mia').replace('/','-'),'popup,width=620,height=860');
   };
   if(solo)$('ficha').hidden=false;
 }
@@ -457,7 +477,7 @@ async function panel(mundo){
   const cola=guardador(()=>estado('Cambios guardados.'));
   fichaAparte(()=>elegido?{ver:elegido}:{});
   await dibujar(await leerPdf(mundo.parts),(k,v)=>{if(buscar(elegido))cola.poner(de(elegido),k,v)});
-  $('hojas').hidden=true;$('nuevos').hidden=solo;
+  $('hojas').hidden=true;$('nuevoPj').hidden=solo;
   const eliminar=async x=>{
     if(!confirm('¿Eliminar «'+x.name+'»? Su ficha se borra y no se puede recuperar.'))return;
     try{cola.olvidar(de(x.ruta));await deleteDoc(de(x.ruta))}catch(e){fallo(e)}
@@ -467,26 +487,37 @@ async function panel(mundo){
       const b=document.createElement('button');b.textContent=(x.pregen?'★ ':'')+x.name;
       b.style.borderLeft='8px solid '+(x.color||'transparent');if(x.ruta===elegido)b.className='activo';
       b.onclick=()=>{elegido=x.ruta;mostrar()};
-      b.oncontextmenu=e=>{e.preventDefault();eliminar(x)};
+      b.oncontextmenu=e=>{e.preventDefault();if(!solo){elegido=x.ruta;mostrar();menu(x.ruta,e.clientX,e.clientY)}};
       return b;
     }));
     const x=buscar(elegido);
-    $('opciones').hidden=!x||solo;
     $('hojas').hidden=!x;
     if(!x){estado(jugadores.length||pregens.length?'Tocá un nombre para ver su ficha.':'Esperando jugadores. Usá «Copiar invitación».');return}
-    $('recuperar').hidden=$('asignar').hidden=!!x.pregen;
-    $('asignar').replaceChildren(new Option('Cambiar su ficha por…',''),new Option('Ficha en blanco','blanco'),...pregens.map(p=>new Option('★ '+p.name,p.id)));
     valores={...x.values,...cola.de(de(x.ruta))};pintar();
-    estado((x.pregen?'Personaje ':'Ficha de ')+x.name+': podés verla y editarla.');
+    estado((x.pregen?'Personaje ':'Ficha de ')+x.name+(solo?'':'. Clic derecho (o dejar presionado) en el nombre: más opciones.'));
   };
-  $('asignar').onchange=async()=>{
-    const x=buscar(elegido),cual=$('asignar').value;$('asignar').value='';
-    if(!x||!cual)return;
-    const origen=pregens.find(p=>p.id===cual);
+  const asignar=async(x,origen)=>{
     if(!confirm('Se reemplaza todo lo que tiene '+x.name+' en su ficha. ¿Seguir?'))return;
     try{cola.olvidar(de(x.ruta));await updateDoc(de(x.ruta),{values:origen?origen.values||{}:{}})}catch(e){fallo(e)}
   };
-  $('eliminar').onclick=()=>{const x=buscar(elegido);if(x)eliminar(x)};
+  const cerrar=()=>$('menu').hidden=true;
+  addEventListener('pointerdown',e=>{if(!$('menu').contains(e.target))cerrar()});
+  addEventListener('keydown',e=>{if(e.key==='Escape')cerrar()});
+  function menu(ruta,px,py){
+    const x=buscar(ruta),m=$('menu');
+    const item=(texto,accion)=>{const b=document.createElement('button');b.textContent=texto;b.onclick=()=>{cerrar();accion()};return b};
+    const titulo=t=>{const el=document.createElement('small');el.textContent=t;return el};
+    m.replaceChildren(titulo(x.name),...(x.pregen?[]:[
+      item('Copiar enlace de recuperación',()=>recuperar(buscar(ruta))),
+      titulo('Cambiar su ficha por'),
+      item('Ficha en blanco',()=>asignar(buscar(ruta))),
+      ...pregens.map(p=>item('★ '+p.name,()=>asignar(buscar(ruta),p))),
+      titulo('')
+    ]),item('Eliminar',()=>eliminar(buscar(ruta))));
+    m.hidden=false;
+    m.style.left=Math.max(4,Math.min(px,innerWidth-m.offsetWidth-4))+'px';
+    m.style.top=Math.max(4,Math.min(py,innerHeight-m.offsetHeight-4))+'px';
+  }
   $('nuevoPj').onclick=async()=>{
     const name=(prompt('Nombre del personaje:')||'').trim().slice(0,40);if(!name)return;
     try{
@@ -494,13 +525,13 @@ async function panel(mundo){
       elegido='pregens/'+ref.id;await setDoc(ref,{name,values:{}});mostrar();
     }catch(e){fallo(e)}
   };
-  $('recuperar').onclick=()=>{
-    const j=buscar(elegido),codigo=crypto.randomUUID();
+  function recuperar(j){
+    const codigo=crypto.randomUUID();
     const enlace=location.origin+location.pathname+'?'+new URLSearchParams({mundo:sala,ficha:j.id,codigo});
     const aMano=()=>prompt('Copiá este enlace:',enlace);
     navigator.clipboard.writeText(enlace).then(()=>estado('Enlace de '+j.name+' copiado. Sirve una sola vez.'),aMano);
     updateDoc(de(j.ruta),{code:codigo}).catch(fallo);
-  };
+  }
   const lista=(s,tipo)=>s.docs.map(d=>({...d.data(),id:d.id,ruta:tipo+'/'+d.id,pregen:tipo==='pregens'}));
   onSnapshot(collection(db,'worlds',sala,'players'),s=>{jugadores=lista(s,'players');mostrar()},fallo);
   onSnapshot(collection(db,'worlds',sala,'pregens'),s=>{pregens=lista(s,'pregens');mostrar()},fallo);
