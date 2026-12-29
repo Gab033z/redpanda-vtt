@@ -49,12 +49,11 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
 #mensajes img{display:block;max-width:100%;max-height:220px;border-radius:6px;cursor:zoom-in}
 #visor{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
 #visor img{max-width:96%;max-height:96%}
-#modos{display:flex;gap:6px;margin-top:6px}#modos button{flex:1;padding:4px}
 #mensajes p{white-space:pre-wrap}
 </style></head><body>
 <header>
 <a href="./">🐾 RedPanda VTT</a>
-<small>v0.8</small>
+<small>v0.8.1</small>
 <span id="titulo"></span>
 <button id="invitar" hidden>Copiar invitación</button>
 </header>
@@ -107,8 +106,7 @@ body.enmesa{display:flex;flex-direction:column;height:100vh;height:100dvh;box-si
   <p id="limpiar" hidden><button type="button" id="borrarChat">Borrar historial</button></p>
   <div id="mensajes"></div>
   <p id="imagenChat" hidden><label class="boton">🖼 Enviar imagen<input id="foto" type="file" accept="image/*" hidden></label></p>
-  <div id="modos"><button type="button" value="" class="activo">Normal</button><button type="button" value="ventaja">Ventaja</button><button type="button" value="desventaja">Desventaja</button></div>
-  <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10" autocomplete="off"><button>Enviar</button></form>
+  <form id="enviar"><input id="texto" type="text" maxlength="300" placeholder="Mensaje o 2d6+10, >1d20, <1d20" autocomplete="off"><button>Enviar</button></form>
 </div>
 
 <script type="module">
@@ -223,9 +221,11 @@ for(const [b,c] of [['verEscena','escena'],['verFicha','ficha'],['verChat','chat
 ancha.onchange=()=>{if(ancha.matches&&pestana==='escena')ver('ficha')};
 
 const azar=caras=>{const max=Math.floor(2**32/caras)*caras,n=new Uint32Array(1);do crypto.getRandomValues(n);while(n[0]>=max);return n[0]%caras+1};
-function tirarVarias(texto,modo){
-  const rep=texto.match(/^\s*(?:\/r\s*)?(\d+)\s*#(.+)$/i);
-  const veces=rep?Number(rep[1]):1,formula=rep?rep[2]:texto;
+function tirarVarias(texto){
+  // > es ventaja y < es desventaja, antes o después de "5#"
+  const [,m1,num,m2,formula]=texto.match(/^\s*(?:\/r\s*)?([<>]?)\s*(?:(\d+)\s*#)?\s*([<>]?)(.*)$/i)||[];
+  if(formula===undefined||(m1&&m2))return null;
+  const modo={'>':'ventaja','<':'desventaja'}[m1||m2],veces=num===undefined?1:Number(num);
   if(veces<1||veces>20)return null;
   const lineas=[];
   for(let i=0;i<veces;i++){
@@ -283,14 +283,10 @@ function mesa(uid,nombre,color,ficha){
 
   }
   document.body.classList.add('enmesa');$('pestanas').hidden=false;ver('ficha');
-  let modo='';
-  const poner=m=>{modo=m;[...$('modos').children].forEach(b=>b.className=b.value===m?'activo':'')};
-  for(const b of $('modos').children)b.onclick=()=>poner(b.value);
   $('enviar').onsubmit=e=>{
     e.preventDefault();const t=$('texto').value.trim();if(!t)return;
-    const tirada=tirarVarias(t,modo);
+    const tirada=tirarVarias(t);
     if(tirada&&tirada.length>2000)return estado('Esa tirada es demasiado larga.');
-    if(tirada)poner('');
     $('texto').value='';$('mensajes').scrollTop=$('mensajes').scrollHeight;
     addDoc(collection(db,'worlds',sala,'chat'),{uid,name:nombre,color,text:tirada||t,roll:!!tirada,t:serverTimestamp()}).catch(fallo);
   };
